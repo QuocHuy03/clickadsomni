@@ -216,14 +216,22 @@ class BrowserManager:
             return
         try:
             for _ in range(scrolls):
-                driver.find_element(By.TAG_NAME, 'body').send_keys(Keys.END)
-                time.sleep(random.uniform(3, 7)) # Random wait between scrolls
+                # Smooth scroll with smaller increments
+                scroll_amount = random.randint(300, 600)  # Pixels to scroll
+                num_steps = random.randint(3, 6)  # Number of small scrolls
+                
+                for step in range(num_steps):
+                    driver.execute_script(f"window.scrollBy(0, {scroll_amount // num_steps});")
+                    time.sleep(random.uniform(0.2, 0.5))  # Small pause between steps
+                
+                # Random pause between full scrolls
+                time.sleep(random.uniform(1.5, 3.0))
             
-            # Additional small random scroll up/down to mimic human
+            # Occasional random scroll back up (human-like)
             if random.random() > 0.7:
-                 driver.find_element(By.TAG_NAME, 'body').send_keys(Keys.PAGE_UP)
-                 time.sleep(random.uniform(1, 3))
-                 driver.find_element(By.TAG_NAME, 'body').send_keys(Keys.PAGE_DOWN)
+                scroll_back = random.randint(100, 300)
+                driver.execute_script(f"window.scrollBy(0, -{scroll_back});")
+                time.sleep(random.uniform(0.5, 1.5))
         except:
             pass
 
@@ -259,27 +267,58 @@ class BrowserManager:
         driver = self.drivers.get(profile_id)
         if not driver:
             return False
-        
-        try:
-            # 1. Find the comment button or input area within the post element
-            # This is simplified. Sometimes we need to click 'Comment' first.
             
-            # Try to find generic input field visible in the viewport near the post
-            # Or click "Comment" button
-            try:
-                comment_btn = post_element.find_element(By.XPATH, ".//div[@aria-label='Comment']")
-                comment_btn.click()
-                time.sleep(2)
-            except:
-                pass # Maybe input is already there
+        try:
+            # 1. Scroll current post to view center to ensure visibility
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center', inline: 'nearest'});", post_element)
+            time.sleep(2)
+            
+            # 2. Find the input area. User provided XPath: //div[@data-lexical-editor="true"]
+            # We search relative to the post_element.
+            from selenium.webdriver.common.action_chains import ActionChains
+            
+            # Check for immediate editor (already open?)
+            editors = post_element.find_elements(By.XPATH, ".//div[@role='textbox']") # Broad, includes lexical
+            
+            if not editors:
+                # Try clicking "Comment" button to open it
+                # XPath for Comment button (Text or Aria Label)
+                try:
+                    btns = post_element.find_elements(By.XPATH, ".//div[@aria-label='Comment'] | .//span[text()='Comment']")
+                    if btns:
+                        # Scroll button to view
+                        driver.execute_script("arguments[0].scrollIntoView({block: 'center', inline: 'nearest'});", btns[0])
+                        time.sleep(1)
+                        btns[0].click()
+                        time.sleep(2) # Wait for editor to appear
+                except:
+                    pass
+                
+                # Search again for editor
+                editors = post_element.find_elements(By.XPATH, ".//div[@role='textbox']")
 
-            # Input field
-            active_elem = driver.switch_to.active_element
-            active_elem.send_keys(comment_text)
-            time.sleep(1)
-            active_elem.send_keys(Keys.ENTER)
-            time.sleep(random.uniform(2, 4))
-            return True
+            if editors:
+                editor = editors[0]
+                # Scroll editor to view
+                driver.execute_script("arguments[0].scrollIntoView({block: 'center', inline: 'nearest'});", editor)
+                time.sleep(1)
+                
+                # Click to focus
+                editor.click()
+                time.sleep(1)
+                
+                # Type comment
+                actions = ActionChains(driver)
+                actions.move_to_element(editor).click().send_keys(comment_text).perform()
+                time.sleep(1)
+                actions.send_keys(Keys.ENTER).perform()
+                
+                time.sleep(random.uniform(2, 4))
+                return True
+            else:
+                print(f"[{profile_id}] Could not find comment editor.")
+                return False
+
         except Exception as e:
             print(f"Error commenting: {e}")
             return False

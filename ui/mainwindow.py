@@ -1,7 +1,7 @@
 from PyQt5.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
                              QPushButton, QTableWidget, QTableWidgetItem, QLabel, 
                              QLineEdit, QTextEdit, QHeaderView, QGroupBox, QMessageBox,
-                             QSpinBox, QDoubleSpinBox, QCheckBox, QTabWidget)
+                             QSpinBox, QDoubleSpinBox, QCheckBox, QTabWidget, QComboBox)
 from PyQt5.QtCore import pyqtSlot, Qt
 from core.worker import AutomationWorker
 import datetime
@@ -24,6 +24,9 @@ class MainWindow(QMainWindow):
         self.profile_settings = data.get("settings", {"width": 500, "height": 600, "scale": 0.7, "is_mobile": False})
         self.group_list_data = data.get("groups", "") # Load groups
         self.comment_list_data = data.get("fallback_comments", "") # Load fallback comments
+        self.keyword_list_data = data.get("filtering_keywords", "") # Load keywords
+        self.ui_lang = data.get("ui_lang", "English")
+        self.name_lang = data.get("name_lang", "English")
         
         # Central Widget
         central_widget = QWidget()
@@ -56,6 +59,7 @@ class MainWindow(QMainWindow):
         control_layout.addWidget(self.stop_all_btn)
         control_layout.addWidget(self.add_profile_btn)
         self.dashboard_layout.addLayout(control_layout)
+
         
         # Accounts Table
         self.table = QTableWidget()
@@ -82,15 +86,16 @@ class MainWindow(QMainWindow):
         self.groups_tab = QWidget()
         groups_layout = QVBoxLayout(self.groups_tab)
         
-        groups_layout.addWidget(QLabel("Paste Group URLs below (one per line):"))
+        self.groups_label = QLabel("Paste Group URLs below (one per line):")
+        groups_layout.addWidget(self.groups_label)
         self.group_input = QTextEdit()
         self.group_input.setPlaceholderText("https://www.facebook.com/groups/example1\nhttps://www.facebook.com/groups/example2")
         self.group_input.setText(self.group_list_data)
         groups_layout.addWidget(self.group_input)
         
-        save_groups_btn = QPushButton("Save Groups")
-        save_groups_btn.clicked.connect(self.save_groups) # We can reuse save_settings/data
-        groups_layout.addWidget(save_groups_btn)
+        self.save_groups_btn = QPushButton("Save Groups")
+        self.save_groups_btn.clicked.connect(self.save_groups)
+        groups_layout.addWidget(self.save_groups_btn)
         
         self.tabs.addTab(self.groups_tab, "Groups List")
 
@@ -98,15 +103,24 @@ class MainWindow(QMainWindow):
         self.comments_tab = QWidget()
         comments_layout = QVBoxLayout(self.comments_tab)
         
-        comments_layout.addWidget(QLabel("Fallback Comments (one per line, used if AI ignores):"))
+        self.keyword_label = QLabel("Filtering Keywords (post MUST contain one of these to comment, empty = all):")
+        comments_layout.addWidget(self.keyword_label)
+        self.keyword_input = QTextEdit()
+        self.keyword_input.setPlaceholderText("mua\nbán\ncần tìm\n(Leave empty to process all posts)")
+        self.keyword_input.setFixedHeight(100)
+        self.keyword_input.setText(self.keyword_list_data)
+        comments_layout.addWidget(self.keyword_input)
+
+        self.fallback_label = QLabel("Fallback Comments (one per line, used if AI ignores):")
+        comments_layout.addWidget(self.fallback_label)
         self.comment_input = QTextEdit()
         self.comment_input.setPlaceholderText("Tuyệt vời\nInobx mình nhé\nXin giá")
         self.comment_input.setText(self.comment_list_data)
         comments_layout.addWidget(self.comment_input)
         
-        save_comments_btn = QPushButton("Save Comments")
-        save_comments_btn.clicked.connect(self.save_comments) 
-        comments_layout.addWidget(save_comments_btn)
+        self.save_comments_btn = QPushButton("Save Comments")
+        self.save_comments_btn.clicked.connect(self.save_comments)
+        comments_layout.addWidget(self.save_comments_btn)
         
         self.tabs.addTab(self.comments_tab, "Comments")
 
@@ -115,32 +129,36 @@ class MainWindow(QMainWindow):
         settings_tab_layout = QVBoxLayout(self.settings_tab)
         
         # API Key
-        key_group = QGroupBox("Gemini API")
+        self.key_group = QGroupBox("Gemini API")
         key_layout = QVBoxLayout()
-        key_layout.addWidget(QLabel("API Key:"))
+        self.api_key_label = QLabel("API Key:")
+        key_layout.addWidget(self.api_key_label)
         self.api_key_input = QLineEdit()
         self.api_key_input.setEchoMode(QLineEdit.Password)
         key_layout.addWidget(self.api_key_input)
-        key_group.setLayout(key_layout)
-        settings_tab_layout.addWidget(key_group)
+        self.key_group.setLayout(key_layout)
+        settings_tab_layout.addWidget(self.key_group)
 
         # Window Settings
-        win_group = QGroupBox("Browser Window")
+        self.win_group = QGroupBox("Browser Window")
         win_layout = QHBoxLayout()
         
-        win_layout.addWidget(QLabel("Width:"))
+        self.width_label = QLabel("Width:")
+        win_layout.addWidget(self.width_label)
         self.width_spin = QSpinBox()
         self.width_spin.setRange(200, 3000)
         self.width_spin.setValue(self.profile_settings.get("width", 500))
         win_layout.addWidget(self.width_spin)
 
-        win_layout.addWidget(QLabel("Height:"))
+        self.height_label = QLabel("Height:")
+        win_layout.addWidget(self.height_label)
         self.height_spin = QSpinBox()
         self.height_spin.setRange(200, 3000)
         self.height_spin.setValue(self.profile_settings.get("height", 600))
         win_layout.addWidget(self.height_spin)
 
-        win_layout.addWidget(QLabel("Scale:"))
+        self.scale_label = QLabel("Scale:")
+        win_layout.addWidget(self.scale_label)
         self.scale_spin = QDoubleSpinBox()
         self.scale_spin.setRange(0.1, 3.0)
         self.scale_spin.setSingleStep(0.1)
@@ -151,8 +169,33 @@ class MainWindow(QMainWindow):
         self.mobile_check.setChecked(self.profile_settings.get("is_mobile", False))
         win_layout.addWidget(self.mobile_check)
         
-        win_group.setLayout(win_layout)
-        settings_tab_layout.addWidget(win_group)
+        self.win_group.setLayout(win_layout)
+        settings_tab_layout.addWidget(self.win_group)
+        
+        # --- Language Settings ---
+        self.lang_group = QGroupBox("Language Settings")
+        lang_layout = QVBoxLayout()
+        
+        # UI Language
+        self.ui_lang_label = QLabel("Interface Language / Ngôn ngữ Giao diện:")
+        lang_layout.addWidget(self.ui_lang_label)
+        self.ui_lang_combo = QComboBox()
+        self.ui_lang_combo.addItems(["English", "Vietnamese"])
+        lang_layout.addWidget(self.ui_lang_combo)
+        
+        # Name Gen Language
+        self.name_lang_label = QLabel("Profile Name Language / Ngôn ngữ Tên:")
+        lang_layout.addWidget(self.name_lang_label)
+        self.name_gen_combo = QComboBox()
+        self.name_gen_combo.addItems(["English", "Vietnamese"])
+        lang_layout.addWidget(self.name_gen_combo)
+
+        self.save_lang_btn = QPushButton("Save & Apply Language")
+        self.save_lang_btn.clicked.connect(self.apply_language_settings)
+        lang_layout.addWidget(self.save_lang_btn)
+        
+        self.lang_group.setLayout(lang_layout)
+        settings_tab_layout.addWidget(self.lang_group)
         
         # Save Button
         self.save_settings_btn = QPushButton("Save All Settings")
@@ -166,6 +209,12 @@ class MainWindow(QMainWindow):
         self.workers = {}
         self.is_initializing_table = False
         self.init_table_data()
+        
+        # Set language combo boxes to saved values
+        self.ui_lang_combo.setCurrentText(self.ui_lang)
+        self.name_gen_combo.setCurrentText(self.name_lang)
+        
+        self.update_ui_text()
         self.log("Application started.")
 
     def load_data(self):
@@ -189,6 +238,9 @@ class MainWindow(QMainWindow):
                 "cookies": self.profile_cookies,
                 "groups": self.group_input.toPlainText(),
                 "fallback_comments": self.comment_input.toPlainText(),
+                "filtering_keywords": self.keyword_input.toPlainText(),
+                "ui_lang": getattr(self, "ui_lang", "English"),
+                "name_lang": getattr(self, "name_lang", "English"),
                 "settings": {
                     "width": self.width_spin.value(),
                     "height": self.height_spin.value(),
@@ -265,6 +317,16 @@ class MainWindow(QMainWindow):
         self.profile_count += 1
         self.table.setRowCount(self.profile_count)
         
+        # Generate Name based on setting
+        import random
+        vn_names = ["Nguyễn Văn", "Trần Thị", "Lê Văn", "Phạm Thị", "Hoàng Văn", "Vũ Thị"]
+        en_names = ["John", "Jane", "Michael", "Emily", "Robert", "Sarah"]
+        
+        pool = vn_names if getattr(self, "name_lang", "English") == "Vietnamese" else en_names
+        name = f"{random.choice(pool)} {random.randint(100, 999)}"
+        
+        self.profile_names[str(self.profile_count)] = name
+
         self.is_initializing_table = True
         self.render_row(self.profile_count - 1)
         self.is_initializing_table = False
@@ -293,6 +355,7 @@ class MainWindow(QMainWindow):
             self.profile_cookies[profile_id] = text
             self.save_data()
             self.log(f"Updated Cookie for ID {profile_id} to '{text}'")
+
 
     def toggle_single_worker(self, profile_id):
         if profile_id in self.workers and self.workers[profile_id].isRunning():
@@ -348,11 +411,16 @@ class MainWindow(QMainWindow):
         # Get Fallback Comments
         raw_comments = self.comment_input.toPlainText().split('\n')
         comment_list = [c.strip() for c in raw_comments if c.strip()]
+
+        # Get Filtering Keywords
+        raw_keywords = self.keyword_input.toPlainText().split('\n')
+        keyword_list = [k.strip().lower() for k in raw_keywords if k.strip()]
         
         worker = AutomationWorker(
             profile_id, api_key, 
             group_list=group_list,
             fallback_comments=comment_list,
+            filtering_keywords=keyword_list,
             proxy=proxy if proxy else None,
             cookie=cookie if cookie else None,
             window_args={'width': width, 'height': height, 'scale': scale, 'total': self.profile_count, 'is_mobile': is_mobile}
@@ -401,3 +469,141 @@ class MainWindow(QMainWindow):
 
     def on_worker_finished(self, row):
         self.update_status(row, "Stopped")
+
+    def apply_language_settings(self):
+        new_ui_lang = self.ui_lang_combo.currentText()
+        new_name_lang = self.name_gen_combo.currentText()
+        
+        self.ui_lang = new_ui_lang
+        self.name_lang = new_name_lang
+        
+        self.save_data()
+        self.update_ui_text()
+        QMessageBox.information(self, "Success", "Language settings saved.")
+
+    def update_ui_text(self):
+        # Comprehensive translation dictionary
+        texts = {
+            "English": {
+                # Buttons
+                "start_all": "Start All",
+                "stop_all": "Stop All",
+                "add_profile": "+ Add Profile",
+                "save_groups": "Save Groups",
+                "save_comments": "Save Comments",
+                "save_settings": "Save All Settings",
+                "save_lang": "Save & Apply Language",
+                # Tabs
+                "dashboard": "Dashboard",
+                "groups": "Groups List",
+                "comments": "Comments",
+                "settings": "Settings",
+                # Table Headers
+                "col_name": "Profile Name",
+                "col_status": "Status",
+                "col_action": "Last Action",
+                "col_proxy": "Proxy (IP:Port)",
+                "col_cookie": "Cookie (Netscape/JSON)",
+                "col_controls": "Controls",
+                # Groups Tab
+                "groups_label": "Paste Group URLs below (one per line):",
+                # Comments Tab
+                "keyword_label": "Filtering Keywords (post MUST contain one of these to comment, empty = all):",
+                "fallback_label": "Fallback Comments (one per line, used if AI ignores):",
+                # Settings - API
+                "api_group": "Gemini API",
+                "api_key_label": "API Key:",
+                # Settings - Window
+                "win_group": "Browser Window",
+                "width_label": "Width:",
+                "height_label": "Height:",
+                "scale_label": "Scale:",
+                "mobile_check": "Mobile Mode",
+                # Settings - Language
+                "lang_group": "Language Settings",
+                "ui_lang_label": "Interface Language:",
+                "name_lang_label": "Profile Name Language:",
+            },
+            "Vietnamese": {
+                # Buttons
+                "start_all": "Chạy Tất Cả",
+                "stop_all": "Dừng Tất Cả",
+               "add_profile": "+ Thêm Profile",
+                "save_groups": "Lưu Nhóm",
+                "save_comments": "Lưu Bình Luận",
+                "save_settings": "Lưu Toàn Bộ",
+                "save_lang": "Lưu & Áp Dụng",
+                # Tabs
+                "dashboard": "Bảng Điều Khiển",
+                "groups": "Danh Sách Nhóm",
+                "comments": "Bình Luận",
+                "settings": "Cài Đặt",
+                # Table Headers
+                "col_name": "Tên Profile",
+                "col_status": "Trạng Thái",
+                "col_action": "Hoạt Động",
+                "col_proxy": "Proxy (IP:Port)",
+                "col_cookie": "Cookie (Netscape/JSON)",
+                "col_controls": "Điều Khiển",
+                # Groups Tab
+                "groups_label": "Dán link nhóm bên dưới (mỗi dòng 1 link):",
+                # Comments Tab
+                "keyword_label": "Từ khóa lọc (bài viết PHẢI chứa từ này, để trống = tất cả):",
+                "fallback_label": "Bình luận dự phòng (mỗi dòng 1 câu, dùng khi AI bỏ qua):",
+                # Settings - API
+                "api_group": "Gemini API",
+                "api_key_label": "Khóa API:",
+                # Settings - Window
+                "win_group": "Cửa Sổ Trình Duyệt",
+                "width_label": "Rộng:",
+                "height_label": "Cao:",
+                "scale_label": "Tỷ Lệ:",
+                "mobile_check": "Chế Độ Di Động",
+                # Settings - Language
+                "lang_group": "Cài Đặt Ngôn Ngữ",
+                "ui_lang_label": "Ngôn ngữ giao diện:",
+                "name_lang_label": "Ngôn ngữ tên profile:",
+            }
+        }
+        
+        t = texts.get(self.ui_lang, texts["English"])
+        
+        # Buttons
+        self.start_all_btn.setText(t["start_all"])
+        self.stop_all_btn.setText(t["stop_all"])
+        self.add_profile_btn.setText(t["add_profile"])
+        self.save_groups_btn.setText(t["save_groups"])
+        self.save_comments_btn.setText(t["save_comments"])
+        self.save_settings_btn.setText(t["save_settings"])
+        self.save_lang_btn.setText(t["save_lang"])
+        
+        # Tabs
+        self.tabs.setTabText(0, t["dashboard"])
+        self.tabs.setTabText(1, t["groups"])
+        self.tabs.setTabText(2, t["comments"])
+        self.tabs.setTabText(3, t["settings"])
+        
+        # Table Headers
+        self.table.setHorizontalHeaderLabels([
+            t["col_name"], t["col_status"], t["col_action"],
+            t["col_proxy"], t["col_cookie"], t["col_controls"]
+        ])
+        
+        # Labels
+        self.groups_label.setText(t["groups_label"])
+        self.keyword_label.setText(t["keyword_label"])
+        self.fallback_label.setText(t["fallback_label"])
+        
+        # Settings
+        self.key_group.setTitle(t["api_group"])
+        self.api_key_label.setText(t["api_key_label"])
+        
+        self.win_group.setTitle(t["win_group"])
+        self.width_label.setText(t["width_label"])
+        self.height_label.setText(t["height_label"])
+        self.scale_label.setText(t["scale_label"])
+        self.mobile_check.setText(t["mobile_check"])
+        
+        self.lang_group.setTitle(t["lang_group"])
+        self.ui_lang_label.setText(t["ui_lang_label"])
+        self.name_lang_label.setText(t["name_lang_label"])

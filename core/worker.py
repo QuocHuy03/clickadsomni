@@ -10,12 +10,13 @@ class AutomationWorker(QThread):
     status_signal = pyqtSignal(str)
     action_signal = pyqtSignal(str) # New signal for "Last Action" column
 
-    def __init__(self, profile_id, api_key, group_list=None, fallback_comments=None, proxy=None, cookie=None, window_args=None):
+    def __init__(self, profile_id, api_key, group_list=None, fallback_comments=None, filtering_keywords=None, proxy=None, cookie=None, window_args=None):
         super().__init__()
         self.profile_id = profile_id
         self.api_key = api_key
         self.group_list = group_list if group_list else ["https://www.facebook.com/groups/feed/"]
         self.fallback_comments = fallback_comments if fallback_comments else []
+        self.filtering_keywords = filtering_keywords if filtering_keywords else []
         self.proxy = proxy
         self.cookie = cookie
         self.window_args = window_args
@@ -23,6 +24,10 @@ class AutomationWorker(QThread):
         self.browser_manager = BrowserManager()
         self.gemini_bot = GeminiBot(api_key)
         self.processed_posts = set()
+    
+    def update_action(self, action_text):
+        timestamp = datetime.datetime.now().strftime("%H:%M:%S")
+        self.action_signal.emit(f"{action_text} ({timestamp})")
     
     # ... (rest of class)
 
@@ -176,6 +181,12 @@ class AutomationWorker(QThread):
                     if post_hash in self.processed_posts:
                         continue
                     self.processed_posts.add(post_hash)
+
+                    # FILTERING
+                    if self.filtering_keywords:
+                         if not any(k in text.lower() for k in self.filtering_keywords):
+                             self.log_signal.emit(f"[{self.profile_id}] Skipped: No Keyword")
+                             continue
 
                     # Analyze
                     analysis = self.gemini_bot.analyze_content(text)
