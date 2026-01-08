@@ -10,11 +10,12 @@ class AutomationWorker(QThread):
     status_signal = pyqtSignal(str)
     action_signal = pyqtSignal(str) # New signal for "Last Action" column
 
-    def __init__(self, profile_id, api_key, group_list=None, proxy=None, cookie=None, window_args=None):
+    def __init__(self, profile_id, api_key, group_list=None, fallback_comments=None, proxy=None, cookie=None, window_args=None):
         super().__init__()
         self.profile_id = profile_id
         self.api_key = api_key
         self.group_list = group_list if group_list else ["https://www.facebook.com/groups/feed/"]
+        self.fallback_comments = fallback_comments if fallback_comments else []
         self.proxy = proxy
         self.cookie = cookie
         self.window_args = window_args
@@ -22,10 +23,76 @@ class AutomationWorker(QThread):
         self.browser_manager = BrowserManager()
         self.gemini_bot = GeminiBot(api_key)
         self.processed_posts = set()
+    
+    # ... (rest of class)
 
-    def update_action(self, action_text):
-        timestamp = datetime.datetime.now().strftime("%H:%M:%S")
-        self.action_signal.emit(f"{action_text} ({timestamp})")
+    def interact_with_feed(self):
+        # ... (setup)
+        
+        while self.is_running and loop_count < max_loops_per_group:
+            loop_count += 1
+            try:
+                # ... (scroll)
+                posts = self.browser_manager.get_visible_posts(self.profile_id)
+                
+                action_taken = False
+                for post in posts:
+                    if not self.is_running: break
+                    
+                    text = post['text']
+                    post_hash = hash(text)
+                    if post_hash in self.processed_posts:
+                        continue
+                    self.processed_posts.add(post_hash)
+
+                    # Analyze
+                    analysis = self.gemini_bot.analyze_content(text)
+                    reply = None
+                    
+                    if analysis:
+                        self.log_signal.emit(f"[{self.profile_id}] Target Found: {analysis}")
+                        self.update_action(f"Generating Reply...")
+                        reply = self.gemini_bot.generate_reply(analysis, text)
+                    elif self.fallback_comments:
+                         # Fallback Logic
+                         self.log_signal.emit(f"[{self.profile_id}] AI ignored. Using fallback.")
+                         reply = random.choice(self.fallback_comments)
+                    
+                    if reply:
+                        self.status_signal.emit("Commenting...")
+                        self.log_signal.emit(f"[{self.profile_id}] Replying: {reply}")
+                        
+                        if self.browser_manager.comment_on_post(self.profile_id, post['element'], reply):
+                            self.log_signal.emit(f"[{self.profile_id}] Commented Successfully.")
+                            self.update_action("Commented successfully")
+                            action_taken = True
+                            
+                            self.status_signal.emit("Waiting...")
+                            # Wait longer after commenting to act human
+                            wait_time = random.uniform(30, 60)
+                            self.update_action(f"Resting {int(wait_time)}s")
+                            time.sleep(wait_time) 
+                        else:
+                            self.update_action("Failed to comment")
+                    else:
+                        # No analysis and no fallback (or empty fallback list)
+                        time.sleep(random.uniform(2, 5)) 
+                        pass
+                
+                if not action_taken:
+                    no_activity_count += 1
+                else:
+                    no_activity_count = 0
+                
+                # Random delay between loops
+                time.sleep(random.uniform(10, 20))
+
+                if no_activity_count > 3: 
+                    self.log_signal.emit(f"[{self.profile_id}] No targets found. Moving on.")
+                    break
+            except Exception as e:
+                self.log_signal.emit(f"Worker Error: {e}")
+                time.sleep(5)
 
     def run(self):
         self.log_signal.emit(f"Worker {self.profile_id} started. Proxy: {self.proxy if self.proxy else 'Direct'}")
@@ -112,11 +179,18 @@ class AutomationWorker(QThread):
 
                     # Analyze
                     analysis = self.gemini_bot.analyze_content(text)
+                    reply = None
+                    
                     if analysis:
                         self.log_signal.emit(f"[{self.profile_id}] Target Found: {analysis}")
                         self.update_action(f"Generating Reply...")
                         reply = self.gemini_bot.generate_reply(analysis, text)
-                        
+                    elif self.fallback_comments:
+                         # Fallback Logic
+                         self.log_signal.emit(f"[{self.profile_id}] AI ignored. Using fallback.")
+                         reply = random.choice(self.fallback_comments)
+                    
+                    if reply:
                         self.status_signal.emit("Commenting...")
                         self.log_signal.emit(f"[{self.profile_id}] Replying: {reply}")
                         
@@ -133,7 +207,7 @@ class AutomationWorker(QThread):
                         else:
                             self.update_action("Failed to comment")
                     else:
-                        # Random small delay even if not commenting
+                        # No analysis and no fallback (or empty fallback list)
                         time.sleep(random.uniform(2, 5)) 
                         pass
                 

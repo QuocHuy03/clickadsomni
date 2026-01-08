@@ -23,6 +23,7 @@ class MainWindow(QMainWindow):
         self.profile_count = data.get("count", 5)
         self.profile_settings = data.get("settings", {"width": 500, "height": 600, "scale": 0.7, "is_mobile": False})
         self.group_list_data = data.get("groups", "") # Load groups
+        self.comment_list_data = data.get("fallback_comments", "") # Load fallback comments
         
         # Central Widget
         central_widget = QWidget()
@@ -93,7 +94,23 @@ class MainWindow(QMainWindow):
         
         self.tabs.addTab(self.groups_tab, "Groups List")
 
-        # ================== TAB 3: SETTINGS ==================
+        # ================== TAB 3: COMMENTS (Fallback) ==================
+        self.comments_tab = QWidget()
+        comments_layout = QVBoxLayout(self.comments_tab)
+        
+        comments_layout.addWidget(QLabel("Fallback Comments (one per line, used if AI ignores):"))
+        self.comment_input = QTextEdit()
+        self.comment_input.setPlaceholderText("Tuyệt vời\nInobx mình nhé\nXin giá")
+        self.comment_input.setText(self.comment_list_data)
+        comments_layout.addWidget(self.comment_input)
+        
+        save_comments_btn = QPushButton("Save Comments")
+        save_comments_btn.clicked.connect(self.save_comments) 
+        comments_layout.addWidget(save_comments_btn)
+        
+        self.tabs.addTab(self.comments_tab, "Comments")
+
+        # ================== TAB 4: SETTINGS ==================
         self.settings_tab = QWidget()
         settings_tab_layout = QVBoxLayout(self.settings_tab)
         
@@ -171,6 +188,7 @@ class MainWindow(QMainWindow):
                 "proxies": self.profile_proxies,
                 "cookies": self.profile_cookies,
                 "groups": self.group_input.toPlainText(),
+                "fallback_comments": self.comment_input.toPlainText(),
                 "settings": {
                     "width": self.width_spin.value(),
                     "height": self.height_spin.value(),
@@ -186,6 +204,10 @@ class MainWindow(QMainWindow):
     def save_groups(self):
         self.save_data()
         self.log("Groups saved.")
+        
+    def save_comments(self):
+        self.save_data()
+        self.log("Comments saved.")
 
     # Alias for compatibility
     def save_profiles(self):
@@ -322,10 +344,15 @@ class MainWindow(QMainWindow):
         # Get Group List
         raw_groups = self.group_input.toPlainText().split('\n')
         group_list = [g.strip() for g in raw_groups if g.strip()]
+
+        # Get Fallback Comments
+        raw_comments = self.comment_input.toPlainText().split('\n')
+        comment_list = [c.strip() for c in raw_comments if c.strip()]
         
         worker = AutomationWorker(
             profile_id, api_key, 
             group_list=group_list,
+            fallback_comments=comment_list,
             proxy=proxy if proxy else None,
             cookie=cookie if cookie else None,
             window_args={'width': width, 'height': height, 'scale': scale, 'total': self.profile_count, 'is_mobile': is_mobile}
