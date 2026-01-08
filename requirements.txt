@@ -1,0 +1,5 @@
+PyQt5
+selenium
+google-generativeai
+webdriver-manager
+requests
