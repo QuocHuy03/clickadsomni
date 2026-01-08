@@ -4,7 +4,31 @@
     "2": "facebook_2",
     "3": "facebook_3",
     "4": "facebook_4",
-    "5": "facebook_5"
+    "5": "facebook_5",
+    "6": "Profile 6"
   },
-  "count": 6
+  "count": 6,
+  "proxies": {
+    "1": "",
+    "2": "",
+    "3": "",
+    "4": "",
+    "5": "",
+    "6": ""
+  },
+  "cookies": {
+    "1": "[\n    {\n        \"domain\": \".facebook.com\",\n        \"expirationDate\": 1795483618.980202,\n        \"hostOnly\": false,\n        \"httpOnly\": true,\n        \"name\": \"ps_l\",\n        \"path\": \"/\",\n        \"sameSite\": \"lax\",\n        \"secure\": true,\n        \"session\": false,\n        \"storeId\": null,\n        \"value\": \"1\"\n    },\n    {\n        \"domain\": \".facebook.com\",\n        \"expirationDate\": 1795335487.67427,\n        \"hostOnly\": false,\n        \"httpOnly\": true,\n        \"name\": \"datr\",\n        \"path\": \"/\",\n        \"sameSite\": \"no_restriction\",\n        \"secure\": true,\n        \"session\": false,\n        \"storeId\": null,\n        \"value\": \"PU3zaEAW-vduUQGcLWhLUWSW\"\n    },\n    {\n        \"domain\": \".facebook.com\",\n        \"expirationDate\": 1775632363.201313,\n        \"hostOnly\": false,\n        \"httpOnly\": true,\n        \"name\": \"fr\",\n        \"path\": \"/\",\n        \"sameSite\": \"no_restriction\",\n        \"secure\": true,\n        \"session\": false,\n        \"storeId\": null,\n        \"value\": \"145gZ4Ogp8awEMpom.AWexeJavU72XVIOZjASnoef3uGa11HfiOsZF1gso6tmo9k0xgtU.BpX1jq..AAA.0.0.BpX1jq.AWd7nxfI6JTNayygg8mHo1yVyvs\"\n    },\n    {\n        \"domain\": \".facebook.com\",\n        \"expirationDate\": 1799392363.201475,\n        \"hostOnly\": false,\n        \"httpOnly\": true,\n        \"name\": \"xs\",\n        \"path\": \"/\",\n        \"sameSite\": \"no_restriction\",\n        \"secure\": true,\n        \"session\": false,\n        \"storeId\": null,\n        \"value\": \"1%3A8q8GtxQdyW81bg%3A2%3A1761008083%3A-1%3A-1%3A%3AAcw8fxT2qyzjDTR_tgOW0fVkWLzWL5FhCB_1CefjI_Pf\"\n    },\n    {\n        \"domain\": \".facebook.com\",\n        \"expirationDate\": 1799392363.201018,\n        \"hostOnly\": false,\n        \"httpOnly\": false,\n        \"name\": \"c_user\",\n        \"path\": \"/\",\n        \"sameSite\": \"no_restriction\",\n        \"secure\": true,\n        \"session\": false,\n        \"storeId\": null,\n        \"value\": \"100014079318027\"\n    },\n    {\n        \"domain\": \".facebook.com\",\n        \"hostOnly\": false,\n        \"httpOnly\": false,\n        \"name\": \"presence\",\n        \"path\": \"/\",\n        \"sameSite\": null,\n        \"secure\": true,\n        \"session\": true,\n        \"storeId\": null,\n        \"value\": \"C%7B%22t3%22%3A%5B%5D%2C%22utc3%22%3A1767834712090%2C%22v%22%3A1%7D\"\n    },\n    {\n        \"domain\": \".facebook.com\",\n        \"expirationDate\": 1795483618.980429,\n        \"hostOnly\": false,\n        \"httpOnly\": true,\n        \"name\": \"ps_n\",\n        \"path\": \"/\",\n        \"sameSite\": \"no_restriction\",\n        \"secure\": true,\n        \"session\": false,\n        \"storeId\": null,\n        \"value\": \"1\"\n    },\n    {\n        \"domain\": \".facebook.com\",\n        \"expirationDate\": 1795568086.191069,\n        \"hostOnly\": false,\n        \"httpOnly\": true,\n        \"name\": \"sb\",\n        \"path\": \"/\",\n        \"sameSite\": \"no_restriction\",\n        \"secure\": true,\n        \"session\": false,\n        \"storeId\": null,\n        \"value\": \"PU3zaHDtY0t7p7JyAFjR2TB6\"\n    },\n    {\n        \"domain\": \".facebook.com\",\n        \"expirationDate\": 1768439511,\n        \"hostOnly\": false,\n        \"httpOnly\": false,\n        \"name\": \"wd\",\n        \"path\": \"/\",\n        \"sameSite\": \"lax\",\n        \"secure\": true,\n        \"session\": false,\n        \"storeId\": null,\n        \"value\": \"1920x953\"\n    }\n]",
+    "2": "",
+    "3": "",
+    "4": "",
+    "5": "",
+    "6": ""
+  },
+  "groups": "",
+  "settings": {
+    "width": 500,
+    "height": 600,
+    "scale": 0.7,
+    "is_mobile": false
+  }
 }

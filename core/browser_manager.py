@@ -17,7 +17,7 @@ class BrowserManager:
         if not os.path.exists(self.base_profile_dir):
             os.makedirs(self.base_profile_dir)
 
-    def start_browser(self, profile_id, proxy=None, window_args=None):
+    def start_browser(self, profile_id, proxy=None, cookie=None, window_args=None):
         """
         Starts a chrome browser instance with a distinct user profile.
         window_args: dict {'width': int, 'height': int, 'scale': float, 'total': int}
@@ -38,6 +38,13 @@ class BrowserManager:
         if window_args:
              scale = window_args.get('scale', 1.0)
              options.add_argument(f"--force-device-scale-factor={scale}")
+             
+             if window_args.get('is_mobile', False):
+                mobile_emulation = {
+                    "deviceMetrics": { "width": 375, "height": 812, "pixelRatio": 3.0 },
+                    "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1"
+                }
+                options.add_experimental_option("mobileEmulation", mobile_emulation)
 
         # Anti-detect measures
         options.add_argument("--disable-blink-features=AutomationControlled")
@@ -63,10 +70,43 @@ class BrowserManager:
             else:
                 driver.maximize_window()
             
+            # Cookie Injection
+            if cookie:
+                try:
+                    driver.get("https://www.facebook.com") # Navigate first to set domain scope
+                    time.sleep(1)
+                    if self.inject_cookies(driver, cookie):
+                        driver.refresh() # Refresh to apply
+                except Exception as e:
+                    print(f"Cookie injection error: {e}")
+
             driver.get("https://www.facebook.com")
             return True, "Browser Started"
         except Exception as e:
             return False, str(e)
+
+    def inject_cookies(self, driver, cookie_str):
+        if not cookie_str: return False
+        try:
+            # Check if JSON
+            if cookie_str.strip().startswith('['):
+                import json
+                cookies = json.loads(cookie_str)
+                for c in cookies:
+                    if 'domain' not in c: c['domain'] = '.facebook.com'
+                    target_c = {k: v for k, v in c.items() if k in ['name', 'value', 'domain', 'path', 'expiry']}
+                    driver.add_cookie(target_c)
+            else:
+                # Assume name=value; string
+                parts = cookie_str.split(';')
+                for part in parts:
+                    if '=' in part:
+                        name, value = part.split('=', 1)
+                        driver.add_cookie({'name': name.strip(), 'value': value.strip(), 'domain': '.facebook.com'})
+            return True
+        except Exception as e:
+            print(f"Error parsing cookies: {e}")
+            return False
 
     def position_window(self, driver, index, args):
         try:
@@ -116,10 +156,70 @@ class BrowserManager:
             return False
         try:
             driver.get(group_url)
-            time.sleep(random.uniform(3, 5))
+            time.sleep(random.uniform(5, 8))
             return True
         except:
             return False
+
+    def get_join_status(self, profile_id):
+        """
+        Checks if the current page (Group) is joined.
+        Returns: 'joined', 'not_joined', 'pending'
+        """
+        driver = self.drivers.get(profile_id)
+        if not driver: return "unknown"
+        
+        try:
+            # Check for "Joined" button or "Invite" button which implies joined
+            # Desktop: aria-label="Joined" or text "Joined"
+            # Mobile: text "Joined"
+            
+            # Simple text check first (fastest)
+            page_source = driver.page_source.lower()
+            
+            # If we see "join group" button, likely not joined
+            # Note: FB changes classes often, checking for specific button existence is safer
+            
+            # Try finding "Join Group" button
+            try:
+                # Desktop & Mobile variations
+                join_btns = driver.find_elements(By.XPATH, "//div[@aria-label='Join group'] | //span[text()='Join group'] | //div[@aria-label='Join Group']")
+                if join_btns:
+                    return "not_joined"
+            except:
+                pass
+                
+            # Try finding "Joined" button
+            try:
+                joined_btns = driver.find_elements(By.XPATH, "//div[@aria-label='Joined'] | //span[text()='Joined'] | //div[@aria-label='Manage'] | //span[text()='Invite']")
+                if joined_btns:
+                    return "joined"
+            except:
+                pass
+
+            # If uncertain, assume joined to avoid spamming join? Or not joined?
+            # Safer to return unknown or check for "Answer questions" (Pending)
+            if "answer questions" in page_source or "cancel request" in page_source:
+                return "pending"
+                
+            # Default fallback
+            return "joined" 
+        except:
+            return "unknown"
+
+    def join_group(self, profile_id):
+        driver = self.drivers.get(profile_id)
+        if not driver: return False
+        try:
+            # specific click
+            join_btns = driver.find_elements(By.XPATH, "//div[@aria-label='Join group'] | //span[text()='Join group'] | //div[@aria-label='Join Group']")
+            if join_btns:
+                join_btns[0].click()
+                time.sleep(3)
+                return True
+        except:
+            pass
+        return False
 
     def scroll_feed(self, profile_id, scrolls=3):
         driver = self.drivers.get(profile_id)
@@ -128,7 +228,13 @@ class BrowserManager:
         try:
             for _ in range(scrolls):
                 driver.find_element(By.TAG_NAME, 'body').send_keys(Keys.END)
-                time.sleep(random.uniform(2, 4))
+                time.sleep(random.uniform(3, 7)) # Random wait between scrolls
+            
+            # Additional small random scroll up/down to mimic human
+            if random.random() > 0.7:
+                 driver.find_element(By.TAG_NAME, 'body').send_keys(Keys.PAGE_UP)
+                 time.sleep(random.uniform(1, 3))
+                 driver.find_element(By.TAG_NAME, 'body').send_keys(Keys.PAGE_DOWN)
         except:
             pass
 

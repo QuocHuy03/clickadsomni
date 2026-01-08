@@ -45,25 +45,19 @@ class GeminiBot:
             print(f"Gemini Error: {e}")
             return None
 
-    def generate_reply(self, context, post_text):
-        """
-        Generate a reply based on the context.
-        """
-        if not self.model:
-            return "Quan tâm ạ."
-
-        prompt = f"""
-        Context: {context}
-        Original Post: "{post_text}"
-        
-        Write a short, natural, friendly Facebook comment (in Vietnamese) as a user.
-        Do not sound like a bot. 
-        If the context implies they need something, ask for a direct message (ib) or say we have it.
-        Keep it under 20 words.
-        """
-        
+    def generate_reply(self, reason, context_text):
+        if not self.model: return "Wow!"
         try:
+            prompt = f"""
+            You are a helpful Facebook community member.
+            Context Post: "{context_text}"
+            Reason to reply: {reason}
+            
+            Task: Write a short, natural, friendly, and engaging comment.
+            IMPORTANT: Detect the language of the Context Post. If it is Vietnamese, reply in Vietnamese. If English, reply in English.
+            Do not sound like a bot. Do not use hashtags. Keep it under 2 sentences.
+            """
             response = self.model.generate_content(prompt)
             return response.text.strip()
         except:
-            return "Ib mình nhé!"
+            return "Quan tâm! Ib mình nhé!"

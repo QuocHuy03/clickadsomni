@@ -10,12 +10,13 @@ class AutomationWorker(QThread):
     status_signal = pyqtSignal(str)
     action_signal = pyqtSignal(str) # New signal for "Last Action" column
 
-    def __init__(self, profile_id, api_key, group_url="https://www.facebook.com/groups/feed/", proxy=None, window_args=None):
+    def __init__(self, profile_id, api_key, group_list=None, proxy=None, cookie=None, window_args=None):
         super().__init__()
         self.profile_id = profile_id
         self.api_key = api_key
-        self.group_url = group_url
+        self.group_list = group_list if group_list else ["https://www.facebook.com/groups/feed/"]
         self.proxy = proxy
+        self.cookie = cookie
         self.window_args = window_args
         self.is_running = True
         self.browser_manager = BrowserManager()
@@ -31,7 +32,12 @@ class AutomationWorker(QThread):
         self.status_signal.emit("Initializing...")
         self.update_action("Starting Browser")
         
-        success, msg = self.browser_manager.start_browser(self.profile_id, proxy=self.proxy, window_args=self.window_args)
+        success, msg = self.browser_manager.start_browser(
+            self.profile_id, 
+            proxy=self.proxy, 
+            cookie=self.cookie,
+            window_args=self.window_args
+        )
         if not success:
             self.log_signal.emit(f"Worker {self.profile_id} Failed: {msg}")
             self.status_signal.emit("Error")
@@ -41,12 +47,51 @@ class AutomationWorker(QThread):
         self.status_signal.emit("Browser Open")
         time.sleep(5) 
 
-        self.status_signal.emit("Navigating...")
-        self.update_action("Going to Groups Feed")
-        self.browser_manager.navigate_to_group(self.profile_id, self.group_url)
+        # Loop through groups
+        for group_url in self.group_list:
+            if not self.is_running: break
+            
+            self.log_signal.emit(f"[{self.profile_id}] Processing Group: {group_url}")
+            self.status_signal.emit("Navigating...")
+            self.update_action(f"Go to {group_url[-20:]}...")
+            
+            if not self.browser_manager.navigate_to_group(self.profile_id, group_url):
+                self.log_signal.emit(f"[{self.profile_id}] Failed to navigate.")
+                continue
+
+            # Auto-Join Check
+            status = self.browser_manager.get_join_status(self.profile_id)
+            if status == "not_joined":
+                self.update_action("Joining Group...")
+                self.log_signal.emit(f"[{self.profile_id}] Joining group...")
+                if self.browser_manager.join_group(self.profile_id):
+                    self.update_action("Joined. Waiting approval...")
+                    time.sleep(5)
+                else:
+                    self.log_signal.emit(f"[{self.profile_id}] Failed to click Join.")
+            elif status == "pending":
+                self.update_action("Join Pending. Skipping.")
+                continue
+            
+            # Now Interact with Feed
+            self.interact_with_feed()
+            
+            # Random delay before next group
+            time.sleep(random.uniform(10, 20))
         
+        self.browser_manager.close_browser(self.profile_id)
+        self.status_signal.emit("Stopped")
+        self.update_action("Stopped")
+        self.log_signal.emit(f"Worker {self.profile_id} stopped.")
+
+    def interact_with_feed(self):
         no_activity_count = 0
-        while self.is_running:
+        # Process a limited number of scrolls/posts per group to avoid getting stuck
+        max_loops_per_group = 5 
+        
+        loop_count = 0
+        while self.is_running and loop_count < max_loops_per_group:
+            loop_count += 1
             try:
                 self.status_signal.emit("Scrolling...")
                 self.browser_manager.scroll_feed(self.profile_id, scrolls=1)
@@ -69,7 +114,7 @@ class AutomationWorker(QThread):
                     analysis = self.gemini_bot.analyze_content(text)
                     if analysis:
                         self.log_signal.emit(f"[{self.profile_id}] Target Found: {analysis}")
-                        self.update_action(f"Generating Reply: {analysis}")
+                        self.update_action(f"Generating Reply...")
                         reply = self.gemini_bot.generate_reply(analysis, text)
                         
                         self.status_signal.emit("Commenting...")
@@ -81,29 +126,32 @@ class AutomationWorker(QThread):
                             action_taken = True
                             
                             self.status_signal.emit("Waiting...")
-                            time.sleep(random.uniform(5, 10)) 
+                            # Wait longer after commenting to act human
+                            wait_time = random.uniform(30, 60)
+                            self.update_action(f"Resting {int(wait_time)}s")
+                            time.sleep(wait_time) 
                         else:
                             self.update_action("Failed to comment")
                     else:
+                        # Random small delay even if not commenting
+                        time.sleep(random.uniform(2, 5)) 
                         pass
                 
                 if not action_taken:
                     no_activity_count += 1
+                    time.sleep(random.uniform(5, 10))
                 else:
                     no_activity_count = 0
+                
+                # Random delay between loops
+                time.sleep(random.uniform(10, 20))
 
-                if no_activity_count > 5:
-                    self.status_signal.emit("Searching...")
-                    self.update_action("Scrolling for more content")
-                
-                self.status_signal.emit("Idle")
-                time.sleep(random.uniform(2, 5))
-                
+                if no_activity_count > 3: # Move to next group earlier if nothing found
+                    self.log_signal.emit(f"[{self.profile_id}] No targets found. Moving on.")
+                    break
             except Exception as e:
-                self.log_signal.emit(f"Error in loop {self.profile_id}: {e}")
-                self.status_signal.emit("Error")
+                self.log_signal.emit(f"Worker Error: {e}")
                 time.sleep(5)
-        
         self.browser_manager.close_browser(self.profile_id)
         self.status_signal.emit("Stopped")
         self.update_action("Stopped")
