@@ -215,23 +215,20 @@ class BrowserManager:
         if not driver:
             return
         try:
+            # Enable smooth scrolling CSS
+            driver.execute_script("document.documentElement.style.scrollBehavior = 'smooth';")
+            
             for _ in range(scrolls):
-                # Smooth scroll with smaller increments
-                scroll_amount = random.randint(300, 600)  # Pixels to scroll
-                num_steps = random.randint(3, 6)  # Number of small scrolls
+                # Smooth scroll with many small increments
+                scroll_amount = random.randint(400, 700)  # Pixels to scroll
+                num_steps = random.randint(8, 12)  # More steps = smoother
                 
                 for step in range(num_steps):
                     driver.execute_script(f"window.scrollBy(0, {scroll_amount // num_steps});")
-                    time.sleep(random.uniform(0.2, 0.5))  # Small pause between steps
+                    time.sleep(random.uniform(0.05, 0.15))  # Very short pause
                 
-                # Random pause between full scrolls
-                time.sleep(random.uniform(1.5, 3.0))
-            
-            # Occasional random scroll back up (human-like)
-            if random.random() > 0.7:
-                scroll_back = random.randint(100, 300)
-                driver.execute_script(f"window.scrollBy(0, -{scroll_back});")
-                time.sleep(random.uniform(0.5, 1.5))
+                # Brief pause after full scroll
+                time.sleep(random.uniform(1.0, 2.0))
         except:
             pass
 
@@ -246,16 +243,18 @@ class BrowserManager:
         
         posts_data = []
         try:
-            # Common container selector for posts (feeds)
-            # This is a generic approach; specific class names change often.
-            # We look for elements that contain text.
-            articles = driver.find_elements(By.XPATH, "//div[@role='article']")
+            # User-provided XPath for post containers
+            post_containers = driver.find_elements(By.XPATH, "//div[@role='article' or @role='feed']//div[@class='x1n2onr6 x1ja2u2z']")
             
-            for art in articles:
+            for container in post_containers:
                 try:
-                    text_content = art.text
+                    # Skip if already commented by bot
+                    if container.get_attribute('data-bot-commented') == 'true':
+                        continue
+                    
+                    text_content = container.text
                     if len(text_content) > 50: # Filter short/empty ones
-                        posts_data.append({'text': text_content, 'element': art})
+                        posts_data.append({'text': text_content, 'element': container})
                 except:
                     continue
         except Exception as e:
@@ -277,46 +276,127 @@ class BrowserManager:
             # We search relative to the post_element.
             from selenium.webdriver.common.action_chains import ActionChains
             
-            # Check for immediate editor (already open?)
-            editors = post_element.find_elements(By.XPATH, ".//div[@role='textbox']") # Broad, includes lexical
+            # Multiple XPath strategies for finding editor
+            editor_xpaths = [
+                ".//div[@role='textbox']",
+                ".//div[@data-lexical-editor='true']",
+                ".//div[@contenteditable='true']",
+            ]
+            
+            editors = []
+            for xpath in editor_xpaths:
+                editors = post_element.find_elements(By.XPATH, xpath)
+                if editors:
+                    break
             
             if not editors:
-                # Try clicking "Comment" button to open it
-                # XPath for Comment button (Text or Aria Label)
-                try:
-                    btns = post_element.find_elements(By.XPATH, ".//div[@aria-label='Comment'] | .//span[text()='Comment']")
-                    if btns:
-                        # Scroll button to view
-                        driver.execute_script("arguments[0].scrollIntoView({block: 'center', inline: 'nearest'});", btns[0])
-                        time.sleep(1)
-                        btns[0].click()
-                        time.sleep(2) # Wait for editor to appear
-                except:
-                    pass
+                # Try clicking Comment button
+
+                btn_xpaths = [
+                    ".//div[@aria-label='Comment']",
+                    ".//span[text()='Comment']",
+                    ".//span[contains(text(), 'Bình luận')]",
+                ]
                 
-                # Search again for editor
-                editors = post_element.find_elements(By.XPATH, ".//div[@role='textbox']")
+                clicked = False
+                for btn_xpath in btn_xpaths:
+                    try:
+                        btns = post_element.find_elements(By.XPATH, btn_xpath)
+                        if btns:
+                            driver.execute_script("arguments[0].scrollIntoView({block: 'center', inline: 'nearest'});", btns[0])
+                            time.sleep(0.5)
+                            try:
+                                btns[0].click()
+                            except:
+                                driver.execute_script("arguments[0].click();", btns[0])
+                            time.sleep(2)
+                            clicked = True
+                            break
+                    except:
+                        continue
+                
+                # Search again after click
+                for xpath in editor_xpaths:
+                    editors = post_element.find_elements(By.XPATH, xpath)
+                    if editors:
+                        break
 
             if editors:
                 editor = editors[0]
-                # Scroll editor to view
-                driver.execute_script("arguments[0].scrollIntoView({block: 'center', inline: 'nearest'});", editor)
-                time.sleep(1)
                 
-                # Click to focus
-                editor.click()
-                time.sleep(1)
+                try:
+                    driver.execute_script("arguments[0].scrollIntoView({block: 'center', inline: 'nearest'});", editor)
+                    time.sleep(1)
+                except Exception as e:
+                    pass
                 
-                # Type comment
-                actions = ActionChains(driver)
-                actions.move_to_element(editor).click().send_keys(comment_text).perform()
-                time.sleep(1)
-                actions.send_keys(Keys.ENTER).perform()
+                try:
+                    driver.execute_script("arguments[0].click(); arguments[0].focus();", editor)
+                    time.sleep(1)
+                except Exception as e:
+                    try:
+                        editor.click()
+                    except:
+                        pass
                 
+                try:
+                    editor.send_keys(comment_text)
+                    time.sleep(1)
+                except Exception as e:
+
+                    # Try ActionChains as fallback
+                    try:
+                        actions = ActionChains(driver)
+                        actions.send_keys(comment_text).perform()
+                    except Exception as e2:
+
+                        return False
+                
+                try:
+                    editor.send_keys(Keys.ENTER)
+                    time.sleep(1)
+                except Exception as e:
+
+                    try:
+                        actions = ActionChains(driver)
+                        actions.send_keys(Keys.ENTER).perform()
+                    except Exception as e2:
+
+                        return False
+                
+
                 time.sleep(random.uniform(2, 4))
                 return True
             else:
                 print(f"[{profile_id}] Could not find comment editor.")
+                
+                # DEBUG: Print post structure to help find correct XPath
+                print(f"[{profile_id}] DEBUG: Post element HTML (first 1000 chars):")
+                try:
+                    post_html = post_element.get_attribute('outerHTML')
+                    print(post_html[:1000])
+                    
+                    # Try to find ALL divs with common comment-related attributes
+                    print(f"\n[{profile_id}] DEBUG: Looking for potential comment elements...")
+                    potential_editors = post_element.find_elements(By.XPATH, ".//div[@contenteditable]")
+                    print(f"  - contenteditable divs: {len(potential_editors)}")
+                    
+                    potential_textboxes = post_element.find_elements(By.XPATH, ".//div[@role]")
+                    print(f"  - divs with role attribute: {len(potential_textboxes)}")
+                    for tb in potential_textboxes[:3]:  # Print first 3
+                        role = tb.get_attribute('role')
+                        aria_label = tb.get_attribute('aria-label')
+                        print(f"    -> role='{role}', aria-label='{aria_label}'")
+                    
+                    potential_buttons = post_element.find_elements(By.XPATH, ".//div[@aria-label] | .//span")
+                    print(f"  - divs/spans with aria-label or spans: {len(potential_buttons)}")
+                    for btn in potential_buttons[:5]:  # Print first 5
+                        aria = btn.get_attribute('aria-label')
+                        text = btn.text[:30] if btn.text else ""
+                        print(f"    -> aria='{aria}', text='{text}'")
+                except Exception as debug_err:
+                    print(f"[{profile_id}] Debug error: {debug_err}")
+                
                 return False
 
         except Exception as e:

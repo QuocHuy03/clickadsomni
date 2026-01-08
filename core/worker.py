@@ -172,6 +172,8 @@ class AutomationWorker(QThread):
                 self.update_action("Reading Posts")
                 posts = self.browser_manager.get_visible_posts(self.profile_id)
                 
+                self.log_signal.emit(f"[{self.profile_id}] Found {len(posts)} posts")
+                
                 action_taken = False
                 for post in posts:
                     if not self.is_running: break
@@ -187,6 +189,8 @@ class AutomationWorker(QThread):
                          if not any(k in text.lower() for k in self.filtering_keywords):
                              self.log_signal.emit(f"[{self.profile_id}] Skipped: No Keyword")
                              continue
+
+                    self.log_signal.emit(f"[{self.profile_id}] Analyzing post (len={len(text)})...")
 
                     # Analyze
                     analysis = self.gemini_bot.analyze_content(text)
@@ -209,6 +213,14 @@ class AutomationWorker(QThread):
                             self.log_signal.emit(f"[{self.profile_id}] Commented Successfully.")
                             self.update_action("Commented successfully")
                             action_taken = True
+                            
+                            # Mark this post element as commented to prevent re-commenting
+                            try:
+                                driver = self.browser_manager.drivers.get(self.profile_id)
+                                if driver:
+                                    driver.execute_script("arguments[0].setAttribute('data-bot-commented', 'true');", post['element'])
+                            except:
+                                pass
                             
                             self.status_signal.emit("Waiting...")
                             # Wait longer after commenting to act human
