@@ -476,3 +476,184 @@ class BrowserManager:
         except Exception as e:
             print(f"Error commenting: {e}")
             return False
+
+    def process_reply_comments(self, profile_id, post_element, settings):
+        """
+        Scans a post for 'View more answers', opens modal, searches for keywords, and replies.
+        Flow:
+        1. Check .//span[text()='View more answers'] -> Click
+        2. Wait for //div[@role="dialog"]
+        3. Scan //div[@class="x18xomjl xbcz3fp"] inside dialog
+        4. Check content .//span[starts-with(@lang,"vi") or starts-with(@lang,"en")]
+        5. If keyword match -> Click .//div[text()='Reply']
+        6. Click (.//span[@data-lexical-text="true"])[2] -> Type -> Enter
+        """
+        driver = self.drivers.get(profile_id)
+        if not driver: return 0
+        
+        replies_made = 0
+        keywords = settings.get("keywords", [])
+        responses = settings.get("responses", [])
+        limit = settings.get("limit", 5)
+        
+        # Clean inputs
+        keywords = [k.strip().lower() for k in keywords if k.strip()]
+        responses = [r.strip() for r in responses if r.strip()]
+        
+        if not keywords or not responses:
+            print(f"[{profile_id}] No keywords or responses loaded.")
+            return 0
+            
+        print(f"[{profile_id}] Search Keywords: {keywords}")
+
+        try:
+            # 1. Check for 'View more answers'
+            # STRICT User XPath: .//span[text()='View more answers']
+            # print(f"[{profile_id}] Checking for 'View more answers' button...")
+            try:
+                view_more_btns = post_element.find_elements(By.XPATH, ".//span[text()='View more answers']")
+                if not view_more_btns:
+                    # Silent return or low verbosity to avoid spam
+                    return 0
+                
+                # Click it
+                print(f"[{profile_id}] Found 'View more answers'. Clicking...")
+                driver.execute_script("arguments[0].scrollIntoView({block: 'center', inline: 'nearest'});", view_more_btns[0])
+                time.sleep(1)
+                view_more_btns[0].click()
+                time.sleep(3) # Wait for modal to open
+            except Exception as e:
+                print(f"[{profile_id}] Error clicking View More: {e}")
+                return 0
+            
+            # 2. Modal interaction
+            # Check if modal is present: //div[@role="dialog"]//div[@class='x1a2a7pz']
+            # print(f"[{profile_id}] Waiting for modal dialog...")
+            try:
+                WebDriverWait(driver, 5).until(EC.presence_of_element_located((By.XPATH, "//div[@role='dialog']//div[@class='x1a2a7pz']")))
+                modal_dialog = driver.find_element(By.XPATH, "//div[@role='dialog']//div[@class='x1a2a7pz']")
+            except:
+                print(f"[{profile_id}] Modal dialog not found.")
+                return 0
+            
+            # 3. Scroll and Scan comments in modal
+            time.sleep(2)
+            
+            # Scroll down to ensure comments render
+            print(f"[{profile_id}] Finding scrollable element...")
+            try:
+                # User Identified Scroll Container: //div[@role="dialog"]//div[contains(@class, "xy5w88m")]
+                scroll_container = driver.find_element(By.XPATH, "//div[@role='dialog']//div[contains(@class, 'xy5w88m')]")
+                
+                print(f"[{profile_id}] Scrolling container...")
+                # Scroll the specific container
+                driver.execute_script("arguments[0].scrollTop = arguments[0].scrollHeight", scroll_container)
+                time.sleep(1)
+                
+                # Send PAGE_DOWN to the container primarily
+                scroll_container.click() # Focus it first (might be risky if it clicks something, but usually safe on container)
+                from selenium.webdriver.common.action_chains import ActionChains
+                ActionChains(driver).send_keys(Keys.PAGE_DOWN).perform()
+                time.sleep(2)
+            except Exception as e:
+                print(f"[{profile_id}] Error scrolling specific container: {e}")
+                # Fallback: try global page down
+                try:
+                    ActionChains(driver).send_keys(Keys.PAGE_DOWN).perform()
+                except: pass
+            
+            # Use contains() as requested to match classes flexibly
+            comment_items = modal_dialog.find_elements(By.XPATH, ".//div[contains(@class,'x18xomjl') and contains(@class,'xbcz3fp')]")
+            print(f"[{profile_id}] Found {len(comment_items)} comment items in modal.")
+
+            # Iterate
+            for i, item in enumerate(comment_items):
+                if replies_made >= limit: break
+                
+                try:
+                    # 4. Check Content
+                    # User XPath: .//span[starts-with(@lang,"vi") or starts-with(@lang,"en")]
+                    text_elements = item.find_elements(By.XPATH, ".//span[starts-with(@lang,'vi') or starts-with(@lang,'en')]")
+                    
+                    if not text_elements: 
+                        # print(f"[{profile_id}] Item {i}: No text element found matching XPath.")
+                        continue
+                    
+                    comment_text = text_elements[0].text.lower()
+                    # print(f"[{profile_id}] Item {i} text: '{comment_text[:30]}...'")
+                    
+                    # Check Keywords
+                    if any(k in comment_text for k in keywords):
+                        print(f"[{profile_id}] Found keyword match!")
+                        
+                        # 5. Click Reply
+                        # User XPath: .//div[text()='Reply']
+                        reply_btns = item.find_elements(By.XPATH, ".//div[text()='Reply']")
+                        if not reply_btns:
+                             # Try Vietnamese just in case
+                             reply_btns = item.find_elements(By.XPATH, ".//div[text()='Trả lời']")
+                        
+                        if not reply_btns: 
+                            print(f"[{profile_id}] Reply button not found.")
+                            continue
+                        
+                        # Scroll item into view
+                        driver.execute_script("arguments[0].scrollIntoView({block: 'center', inline: 'nearest'});", reply_btns[0])
+                        time.sleep(1)
+                        reply_btns[0].click()
+                        print(f"[{profile_id}] Clicked Reply.")
+                        time.sleep(2) # Wait for input box to appear
+                        
+                        # 6. Find Input and Type
+                        # User XPath: (.//span[@data-lexical-text="true"])[2] relative to the ITEM
+                        
+                        lexical_spans = item.find_elements(By.XPATH, ".//span[@data-lexical-text='true']")
+                        target_input = None
+                        
+                        if len(lexical_spans) >= 2:
+                            target_input = lexical_spans[1] # The second one
+                        elif len(lexical_spans) == 1:
+                            target_input = lexical_spans[0] # Fallback
+                            
+                        if target_input:
+                            reply_text = random.choice(responses)
+                            print(f"[{profile_id}] typing reply...")
+                            
+                            try:
+                                target_input.click()
+                            except:
+                                driver.execute_script("arguments[0].click();", target_input)
+                            
+                            time.sleep(1)
+                            
+                            # Send keys to active element (the editor)
+                            active_elem = driver.switch_to.active_element
+                            try:
+                                active_elem.send_keys(" " + reply_text)
+                                time.sleep(0.5)
+                                active_elem.send_keys(Keys.ENTER)
+                                
+                                replies_made += 1
+                                print(f"[{profile_id}] Replied: {reply_text}")
+                                time.sleep(random.uniform(3, 5))
+                            except Exception as e:
+                                print(f"[{profile_id}] Error sending keys: {e}")
+                            print(f"[{profile_id}] Input span not found (found {len(lexical_spans)} spans)")
+
+                except Exception as e:
+                    print(f"Error replying to comment {i}: {e}")
+                    continue
+            
+            # Close modal (Escape)
+            try:
+                print(f"[{profile_id}] Processing complete. Closing modal.")
+                from selenium.webdriver.common.action_chains import ActionChains
+                ActionChains(driver).send_keys(Keys.ESCAPE).perform()
+            except:
+                pass
+                
+        except Exception as e:
+            print(f"Error in process_reply_comments: {e}")
+            
+        return replies_made
+

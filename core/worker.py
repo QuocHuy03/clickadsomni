@@ -17,7 +17,7 @@ class AutomationWorker(QThread):
     status_signal = pyqtSignal(str)
     action_signal = pyqtSignal(str) # New signal for "Last Action" column
 
-    def __init__(self, profile_id, api_key, group_list=None, fallback_comments=None, filtering_keywords=None, proxy=None, cookie=None, window_args=None, delay_range=None, comment_limit=1, analyze_prompt=None, reply_prompt=None, daily_limit=20):
+    def __init__(self, profile_id, api_key, group_list=None, fallback_comments=None, filtering_keywords=None, proxy=None, cookie=None, window_args=None, delay_range=None, comment_limit=1, analyze_prompt=None, reply_prompt=None, daily_limit=20, reply_settings=None):
         super().__init__()
         self.profile_id = profile_id
         self.api_key = api_key
@@ -32,6 +32,7 @@ class AutomationWorker(QThread):
         self.daily_limit = daily_limit # Total comments for this session
         self.analyze_prompt = analyze_prompt
         self.reply_prompt = reply_prompt
+        self.reply_settings = reply_settings if reply_settings else {"enabled": False}
         
         # Performance/Limit tracking
         self.total_comments_made = 0
@@ -215,94 +216,117 @@ class AutomationWorker(QThread):
                 self.history_data = self.load_history()
                 
                 action_taken = False
-                for post in posts:
-                    if not self.is_running: break
-                    if group_comments_made >= group_quota or self.total_comments_made >= self.daily_limit:
-                        break
-                    
-                    text = post['text']
-                    # New: Check history based on ID if available
-                    post_id = post.get('id')
-                    if post_id:
-                        if str(self.profile_id) in self.history_data:
-                            if post_id in self.history_data[str(self.profile_id)]:
-                                self.log_signal.emit(f"[{self.profile_id}] Skipped (Already Commented): {post_id}")
-                                continue
-                    
-                    # Fallback hash check for session-based dupe prevention
-                    post_hash = hash(text)
-                    if post_hash in self.processed_posts:
-                        continue
-                    self.processed_posts.add(post_hash)
 
-                    # FILTERING
-                    if self.filtering_keywords:
-                         if not any(k in text.lower() for k in self.filtering_keywords):
-                             self.log_signal.emit(f"[{self.profile_id}] Skipped: No Keyword")
-                             continue
-
-                    self.log_signal.emit(f"[{self.profile_id}] Analyzing post (len={len(text)})...")
-
-                    # Analyze
-                    analysis = self.gemini_bot.analyze_content(text, custom_prompt=self.analyze_prompt)
-                    reply = None
-                    
-                    if analysis:
-                        self.log_signal.emit(f"[{self.profile_id}] Target Found: {analysis}")
-                        self.update_action(f"Generating Reply...")
-                        reply = self.gemini_bot.generate_reply(analysis, text, custom_prompt=self.reply_prompt)
-                    elif self.fallback_comments:
-                         # Fallback Logic
-                         self.log_signal.emit(f"[{self.profile_id}] AI ignored. Using fallback.")
-                         reply = random.choice(self.fallback_comments)
-                    
-                    if reply:
-                        for comment_idx in range(self.comment_limit):
-                            if not self.is_running: break
-                            if self.total_comments_made >= self.daily_limit:
-                                break
+                if self.reply_settings.get("enabled", False):
+                    # --- REPLY COMMENT MODE ---
+                    self.log_signal.emit(f"[{self.profile_id}] Mode: Reply to Comments")
+                    for post in posts:
+                        if not self.is_running: break
+                        if group_comments_made >= group_quota or self.total_comments_made >= self.daily_limit:
+                            break
+                        
+                        # Use browser_manager to handle the complex UI interaction
+                        replied_count = self.browser_manager.process_reply_comments(self.profile_id, post['element'], self.reply_settings)
+                        
+                        if replied_count > 0:
+                            self.total_comments_made += replied_count
+                            group_comments_made += replied_count
+                            self.update_action(f"Replied: {self.total_comments_made}/{self.daily_limit}")
+                            action_taken = True
                             
-                            self.status_signal.emit(f"Commenting {comment_idx + 1}/{self.comment_limit}...")
-                            self.log_signal.emit(f"[{self.profile_id}] Replying: {reply}")
-                            
-                            if self.browser_manager.comment_on_post(self.profile_id, post['element'], reply):
-                                self.log_signal.emit(f"[{self.profile_id}] Commented Successfully.")
-                                self.total_comments_made += 1
-                                group_comments_made += 1
-                                self.update_action(f"Comments: {self.total_comments_made}/{self.daily_limit}")
-                                action_taken = True
+                            self.status_signal.emit("Waiting...")
+                            wait_time = random.uniform(self.delay_range[0], self.delay_range[1])
+                            self.interruptible_sleep(wait_time)
+                else:
+                    # --- STANDARD COMMENT POST MODE ---
+                    for post in posts:
+                        if not self.is_running: break
+                        if group_comments_made >= group_quota or self.total_comments_made >= self.daily_limit:
+                            break
+                        
+                        text = post['text']
+                        # New: Check history based on ID if available
+                        post_id = post.get('id')
+                        if post_id:
+                            if str(self.profile_id) in self.history_data:
+                                if post_id in self.history_data[str(self.profile_id)]:
+                                    self.log_signal.emit(f"[{self.profile_id}] Skipped (Already Commented): {post_id}")
+                                    continue
+                        
+                        # Fallback hash check for session-based dupe prevention
+                        post_hash = hash(text)
+                        if post_hash in self.processed_posts:
+                            continue
+                        self.processed_posts.add(post_hash)
+
+                        # FILTERING
+                        if self.filtering_keywords:
+                             if not any(k in text.lower() for k in self.filtering_keywords):
+                                 self.log_signal.emit(f"[{self.profile_id}] Skipped: No Keyword")
+                                 continue
+
+                        self.log_signal.emit(f"[{self.profile_id}] Analyzing post (len={len(text)})...")
+
+                        # Analyze
+                        analysis = self.gemini_bot.analyze_content(text, custom_prompt=self.analyze_prompt)
+                        reply = None
+                        
+                        if analysis:
+                            self.log_signal.emit(f"[{self.profile_id}] Target Found: {analysis}")
+                            self.update_action(f"Generating Reply...")
+                            reply = self.gemini_bot.generate_reply(analysis, text, custom_prompt=self.reply_prompt)
+                        elif self.fallback_comments:
+                             # Fallback Logic
+                             self.log_signal.emit(f"[{self.profile_id}] AI ignored. Using fallback.")
+                             reply = random.choice(self.fallback_comments)
+                        
+                        if reply:
+                            for comment_idx in range(self.comment_limit):
+                                if not self.is_running: break
+                                if self.total_comments_made >= self.daily_limit:
+                                    break
                                 
-                                # Mark this post element as commented to prevent re-commenting
-                                try:
-                                    driver = self.browser_manager.drivers.get(self.profile_id)
-                                    if driver:
-                                        driver.execute_script("arguments[0].setAttribute('data-bot-commented', 'true');", post['element'])
-                                except:
-                                    pass
+                                self.status_signal.emit(f"Commenting {comment_idx + 1}/{self.comment_limit}...")
+                                self.log_signal.emit(f"[{self.profile_id}] Replying: {reply}")
                                 
-                                # SAVE TO HISTORY
-                                if post_id:
-                                    self.save_history_entry(post_id, post.get('link', ''))
-                                
-                                # Wait before next comment or next post
-                                self.status_signal.emit("Waiting...")
-                                wait_time = random.uniform(self.delay_range[0], self.delay_range[1])
-                                self.update_action(f"Resting {int(wait_time)}s")
-                                self.interruptible_sleep(wait_time)
-                                
-                                # If we need more than 1 reply, generate a new one if it's AI? 
-                                if self.comment_limit > 1 and comment_idx < self.comment_limit - 1:
-                                    if analysis:
-                                        reply = self.gemini_bot.generate_reply(analysis, text, custom_prompt=self.reply_prompt)
-                                    elif self.fallback_comments:
-                                        reply = random.choice(self.fallback_comments)
-                            else:
-                                self.update_action("Failed to comment")
-                                break # Stop trying on this post if one fails
-                    else:
-                        # No analysis and no fallback (or empty fallback list)
-                        self.interruptible_sleep(random.uniform(2, 5)) 
-                        pass
+                                if self.browser_manager.comment_on_post(self.profile_id, post['element'], reply):
+                                    self.log_signal.emit(f"[{self.profile_id}] Commented Successfully.")
+                                    self.total_comments_made += 1
+                                    group_comments_made += 1
+                                    self.update_action(f"Comments: {self.total_comments_made}/{self.daily_limit}")
+                                    action_taken = True
+                                    
+                                    # Mark this post element as commented to prevent re-commenting
+                                    try:
+                                        driver = self.browser_manager.drivers.get(self.profile_id)
+                                        if driver:
+                                            driver.execute_script("arguments[0].setAttribute('data-bot-commented', 'true');", post['element'])
+                                    except:
+                                        pass
+                                    
+                                    # SAVE TO HISTORY
+                                    if post_id:
+                                        self.save_history_entry(post_id, post.get('link', ''))
+                                    
+                                    # Wait before next comment or next post
+                                    self.status_signal.emit("Waiting...")
+                                    wait_time = random.uniform(self.delay_range[0], self.delay_range[1])
+                                    self.update_action(f"Resting {int(wait_time)}s")
+                                    self.interruptible_sleep(wait_time)
+                                    
+                                    # If we need more than 1 reply, generate a new one if it's AI? 
+                                    if self.comment_limit > 1 and comment_idx < self.comment_limit - 1:
+                                        if analysis:
+                                            reply = self.gemini_bot.generate_reply(analysis, text, custom_prompt=self.reply_prompt)
+                                        elif self.fallback_comments:
+                                            reply = random.choice(self.fallback_comments)
+                                else:
+                                    self.update_action("Failed to comment")
+                                    break # Stop trying on this post if one fails
+                        else:
+                            # No analysis and no fallback (or empty fallback list)
+                            self.interruptible_sleep(random.uniform(2, 5)) 
+                            pass
                 
                 if not action_taken:
                     no_activity_count += 1
