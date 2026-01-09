@@ -42,6 +42,11 @@ class MainWindow(QMainWindow):
         self.schedule_time = data.get("schedule_time", "09:00")
         self.schedule_daily = data.get("schedule_daily", True)
         self.schedule_last_run = data.get("schedule_last_run", None)
+        self.reply_comments_enabled = data.get("reply_comments_enabled", False)
+        self.reply_keywords_data = data.get("reply_keywords", "")
+        self.reply_responses_data = data.get("reply_responses", "")
+        self.reply_limit_data = data.get("reply_limit", 5)
+        self.profile_reply_data = data.get("profile_reply_settings", {})
         
         # Central Widget
         central_widget = QWidget()
@@ -397,6 +402,63 @@ class MainWindow(QMainWindow):
         
         self.tabs.addTab(self.help_tab, "Help / Hướng Dẫn")
 
+        # ================== TAB 7: REPLY COMMENTS ==================
+        self.reply_tab = QWidget()
+        reply_layout = QVBoxLayout(self.reply_tab)
+        
+        # Profile Selector
+        reply_header_layout = QHBoxLayout()
+        self.reply_profile_label = QLabel("Select Profile / Chọn Profile:")
+        reply_header_layout.addWidget(self.reply_profile_label)
+        self.reply_profile_selector = QComboBox()
+        self.reply_profile_selector.addItem("Global / Tất cả", "global")
+        for i in range(1, self.profile_count + 1):
+            name = self.profile_names.get(str(i), f"Profile {i}")
+            self.reply_profile_selector.addItem(f"[{i}] {name}", str(i))
+        self.reply_profile_selector.currentIndexChanged.connect(self.on_reply_profile_changed)
+        reply_header_layout.addWidget(self.reply_profile_selector)
+        reply_header_layout.addStretch()
+        reply_layout.addLayout(reply_header_layout)
+
+        # Enable Checkbox
+        self.reply_enable_check = QCheckBox("Enable Reply Comment Mode / Bật Chế độ Reply Comment")
+        self.reply_enable_check.setChecked(self.reply_comments_enabled)
+        reply_layout.addWidget(self.reply_enable_check)
+
+        # Keywords
+        self.reply_keyword_label = QLabel("Keywords to Search (in 'View more answers' modal):")
+        reply_layout.addWidget(self.reply_keyword_label)
+        self.reply_keyword_input = QTextEdit()
+        self.reply_keyword_input.setPlaceholderText("inbox\ngiá\ntư vấn")
+        self.reply_keyword_input.setText(self.reply_keywords_data)
+        reply_layout.addWidget(self.reply_keyword_input)
+
+        # Responses
+        self.reply_response_label = QLabel("Responses to Reply (Randomly selected):")
+        reply_layout.addWidget(self.reply_response_label)
+        self.reply_response_input = QTextEdit()
+        self.reply_response_input.setPlaceholderText("Check inbox mình nhé\nĐã ib ạ")
+        self.reply_response_input.setText(self.reply_responses_data)
+        reply_layout.addWidget(self.reply_response_input)
+
+        # Limit
+        limit_layout = QHBoxLayout()
+        self.reply_limit_label = QLabel("Max Replies per Post:")
+        limit_layout.addWidget(self.reply_limit_label)
+        self.reply_limit_spin = QSpinBox()
+        self.reply_limit_spin.setRange(1, 50)
+        self.reply_limit_spin.setValue(self.reply_limit_data)
+        limit_layout.addWidget(self.reply_limit_spin)
+        limit_layout.addStretch()
+        reply_layout.addLayout(limit_layout)
+
+        # Save Button
+        self.save_reply_btn = QPushButton("Save Reply Settings")
+        self.save_reply_btn.clicked.connect(self.save_reply_settings)
+        reply_layout.addWidget(self.save_reply_btn)
+        
+        self.tabs.addTab(self.reply_tab, "Reply Comments")
+
         # Initialize Data
         self.workers = {}
         self.is_initializing_table = False
@@ -469,8 +531,14 @@ class MainWindow(QMainWindow):
                     "width": self.width_spin.value(),
                     "height": self.height_spin.value(),
                     "scale": self.scale_spin.value(),
+                    "scale": self.scale_spin.value(),
                     "is_mobile": self.mobile_check.isChecked()
-                }
+                },
+                "reply_comments_enabled": self.reply_enable_check.isChecked(),
+                "reply_keywords": self.reply_keywords_data,
+                "reply_responses": self.reply_responses_data,
+                "reply_limit": self.reply_limit_data,
+                "profile_reply_settings": self.profile_reply_data
             }
             with open("profiles.json", "w", encoding='utf-8') as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
@@ -535,6 +603,45 @@ class MainWindow(QMainWindow):
         self.save_data()
         self.log(f"Comment settings saved for {self.comment_profile_selector.currentText()}.")
 
+    def on_reply_profile_changed(self, index):
+        profile_id = self.reply_profile_selector.currentData()
+        
+        if profile_id == "global":
+            self.reply_enable_check.setChecked(self.reply_comments_enabled)
+            self.reply_keyword_input.setText(self.reply_keywords_data)
+            self.reply_response_input.setText(self.reply_responses_data)
+            self.reply_limit_spin.setValue(self.reply_limit_data)
+        else:
+            p_data = self.profile_reply_data.get(profile_id, {})
+            self.reply_enable_check.setChecked(p_data.get("enabled", False))
+            self.reply_keyword_input.setText(p_data.get("keywords", ""))
+            self.reply_response_input.setText(p_data.get("responses", ""))
+            self.reply_limit_spin.setValue(p_data.get("limit", 5))
+
+    def save_reply_settings(self):
+        profile_id = self.reply_profile_selector.currentData()
+        enabled = self.reply_enable_check.isChecked()
+        keywords = self.reply_keyword_input.toPlainText()
+        responses = self.reply_response_input.toPlainText()
+        limit = self.reply_limit_spin.value()
+        
+        if profile_id == "global":
+            self.reply_comments_enabled = enabled
+            self.reply_keywords_data = keywords
+            self.reply_responses_data = responses
+            self.reply_limit_data = limit
+        else:
+            if profile_id not in self.profile_reply_data:
+                self.profile_reply_data[profile_id] = {}
+            
+            self.profile_reply_data[profile_id]["enabled"] = enabled
+            self.profile_reply_data[profile_id]["keywords"] = keywords
+            self.profile_reply_data[profile_id]["responses"] = responses
+            self.profile_reply_data[profile_id]["limit"] = limit
+            
+        self.save_data()
+        self.log(f"Reply settings saved for {self.reply_profile_selector.currentText()}.")
+
     # Alias for compatibility
     def save_profiles(self):
         self.save_data()
@@ -547,6 +654,10 @@ class MainWindow(QMainWindow):
         self.schedule_daily = self.schedule_daily_check.isChecked()
         self.update_schedule_status()
         self.log("Settings saved.")
+
+    def save_reply_settings(self):
+        self.save_data()
+        self.log("Reply Comment settings saved.")
 
     # Alias for compatibility
     def save_profiles(self):
@@ -922,9 +1033,20 @@ class MainWindow(QMainWindow):
         reply_prompt = self.profile_reply_prompts_data.get(str(profile_id), "").strip()
         if not reply_prompt:
             reply_prompt = self.reply_prompt_data
+            
+        profile_reply_config = self.profile_reply_data.get(str(profile_id), {})
+        
+        reply_settings = {
+            "enabled": profile_reply_config.get("enabled", self.reply_comments_enabled),
+            "keywords": profile_reply_config.get("keywords", self.reply_keywords_data),
+            "responses": profile_reply_config.get("responses", self.reply_responses_data),
+            "limit": profile_reply_config.get("limit", self.reply_limit_data)
+        }
 
+        # Initialize Worker
         worker = AutomationWorker(
-            profile_id, api_key, 
+            profile_id=profile_id,
+            api_key=api_key,
             group_list=group_list,
             fallback_comments=comment_list,
             filtering_keywords=keyword_list,
@@ -935,7 +1057,8 @@ class MainWindow(QMainWindow):
             comment_limit=comment_limit,
             delay_range=delay_range,
             analyze_prompt=analyze_prompt if analyze_prompt else None,
-            reply_prompt=reply_prompt if reply_prompt else None
+            reply_prompt=reply_prompt if reply_prompt else None,
+            reply_settings=reply_settings
         )
         worker.log_signal.connect(self.log)
         worker.status_signal.connect(lambda status, r=profile_id-1: self.update_status(r, status))
@@ -1134,6 +1257,13 @@ class MainWindow(QMainWindow):
                 "help_tab": "Help",
                 "history_tab": "History",
                 "filter_profile": "Filter Profile:",
+                "reply_tab": "Reply Comments",
+                # Reply Tab
+                "reply_enable_check": "Enable Reply Comment Mode",
+                "reply_keyword_label": "Keywords to Search (in 'View more answers' modal):",
+                "reply_response_label": "Responses to Reply (Randomly selected):",
+                "reply_limit_label": "Max Replies per Post:",
+                "save_reply_btn": "Save Reply Settings",
             },
             "Vietnamese": {
                 # Buttons
@@ -1197,6 +1327,13 @@ class MainWindow(QMainWindow):
                 "help_tab": "Hướng Dẫn",
                 "history_tab": "Lịch Sử",
                 "filter_profile": "Lọc theo Profile:",
+                "reply_tab": "Trả lời bình luận",
+                # Reply Tab
+                "reply_enable_check": "Bật chế độ Trả lời bình luận",
+                "reply_keyword_label": "Từ khóa tìm kiếm (trong modal 'Xem thêm câu trả lời'):",
+                "reply_response_label": "Nội dung trả lời (Chọn ngẫu nhiên):",
+                "reply_limit_label": "Số lượng trả lời tối đa mỗi bài:",
+                "save_reply_btn": "Lưu Cài đặt Trả lời",
             }
         }
         
@@ -1217,10 +1354,21 @@ class MainWindow(QMainWindow):
         self.tabs.setTabText(2, t["comments"])
         self.tabs.setTabText(3, t["settings"])
         self.tabs.setTabText(4, t["history_tab"])
+        self.tabs.setTabText(3, t["settings"])
+        self.tabs.setTabText(4, t["history_tab"])
         self.tabs.setTabText(5, t["help_tab"])
+        self.tabs.setTabText(6, t["reply_tab"])
         
         if hasattr(self, 'history_filter_label'):
              self.history_filter_label.setText(t["filter_profile"])
+             
+        # Labels - Reply Tab
+        if hasattr(self, 'reply_enable_check'):
+             self.reply_enable_check.setText(t["reply_enable_check"])
+             self.reply_keyword_label.setText(t["reply_keyword_label"])
+             self.reply_response_label.setText(t["reply_response_label"])
+             self.reply_limit_label.setText(t["reply_limit_label"])
+             self.save_reply_btn.setText(t["save_reply_btn"])
              
         # Initialize History UI if needed (force populate filter)
         if hasattr(self, 'load_history_ui'):

@@ -91,6 +91,56 @@ class AutomationWorker(QThread):
             except Exception as e:
                 print(f"Error saving history: {e}")
 
+    def get_replied_users(self):
+        """
+        Get set of previously replied user IDs from history
+        """
+        with history_lock:
+            data = {}
+            if os.path.exists(self.history_file):
+                try:
+                    with open(self.history_file, 'r', encoding='utf-8') as f:
+                        data = json.load(f)
+                except:
+                    data = {}
+            
+            pid_str = str(self.profile_id)
+            if pid_str in data:
+                return set(data[pid_str].get("__replied_users__", []))
+            return set()
+
+    def save_replied_users(self, user_ids):
+        """
+        Thread-safe append of new user IDs to history
+        """
+        if not user_ids: return
+        
+        with history_lock:
+            data = {}
+            if os.path.exists(self.history_file):
+                try:
+                    with open(self.history_file, 'r', encoding='utf-8') as f:
+                        data = json.load(f)
+                except:
+                    data = {}
+            
+            pid_str = str(self.profile_id)
+            if pid_str not in data:
+                data[pid_str] = {}
+            
+            current_list = data[pid_str].get("__replied_users__", [])
+            # Append unique
+            updated_set = set(current_list)
+            updated_set.update(user_ids)
+            data[pid_str]["__replied_users__"] = list(updated_set)
+            
+            try:
+                with open(self.history_file, 'w', encoding='utf-8') as f:
+                    json.dump(data, f, ensure_ascii=False, indent=4)
+                self.history_data = data
+            except Exception as e:
+                print(f"Error saving replied users: {e}")
+
     # Deprecated
     def save_history(self):
         pass
@@ -226,7 +276,19 @@ class AutomationWorker(QThread):
                             break
                         
                         # Use browser_manager to handle the complex UI interaction
-                        replied_count = self.browser_manager.process_reply_comments(self.profile_id, post['element'], self.reply_settings)
+                        # Load previous replied users to avoid duplicates
+                        previous_users = self.get_replied_users()
+                        
+                        replied_count, new_users = self.browser_manager.process_reply_comments(
+                            self.profile_id, 
+                            post['element'], 
+                            self.reply_settings,
+                            previously_replied_users=previous_users
+                        )
+                        
+                        # Save new users to history
+                        if new_users:
+                            self.save_replied_users(new_users)
                         
                         if replied_count > 0:
                             self.total_comments_made += replied_count

@@ -477,32 +477,41 @@ class BrowserManager:
             print(f"Error commenting: {e}")
             return False
 
-    def process_reply_comments(self, profile_id, post_element, settings):
+    def process_reply_comments(self, profile_id, post_element, settings, previously_replied_users=None):
         """
-        Scans a post for 'View more answers', opens modal, searches for keywords, and replies.
-        Flow:
-        1. Check .//span[text()='View more answers'] -> Click
-        2. Wait for //div[@role="dialog"]
-        3. Scan //div[@class="x18xomjl xbcz3fp"] inside dialog
-        4. Check content .//span[starts-with(@lang,"vi") or starts-with(@lang,"en")]
-        5. If keyword match -> Click .//div[text()='Reply']
-        6. Click (.//span[@data-lexical-text="true"])[2] -> Type -> Enter
+        Special mode: Click 'View more answers', scan comments, check keywords, and reply.
+        Returns: (replies_made_count, new_replied_user_ids_list)
         """
+        import re 
         driver = self.drivers.get(profile_id)
-        if not driver: return 0
+        if not driver: return 0, []
+        
+        raw_keywords = settings.get("keywords", "")
+        if isinstance(raw_keywords, list):
+            keywords = raw_keywords
+        else:
+            keywords = raw_keywords.splitlines()
+
+        raw_responses = settings.get("responses", "")
+        if isinstance(raw_responses, list):
+            responses = raw_responses
+        else:
+            responses = raw_responses.splitlines()
+
+        limit = settings.get("limit", 5) # Replies per post
         
         replies_made = 0
-        keywords = settings.get("keywords", [])
-        responses = settings.get("responses", [])
-        limit = settings.get("limit", 5)
-        
+        new_replied_users = []
+        if previously_replied_users is None:
+            previously_replied_users = set()
+
         # Clean inputs
         keywords = [k.strip().lower() for k in keywords if k.strip()]
         responses = [r.strip() for r in responses if r.strip()]
         
         if not keywords or not responses:
             print(f"[{profile_id}] No keywords or responses loaded.")
-            return 0
+            return 0, []
             
         print(f"[{profile_id}] Search Keywords: {keywords}")
 
@@ -514,7 +523,7 @@ class BrowserManager:
                 view_more_btns = post_element.find_elements(By.XPATH, ".//span[text()='View more answers']")
                 if not view_more_btns:
                     # Silent return or low verbosity to avoid spam
-                    return 0
+                    return 0, []
                 
                 # Click it
                 print(f"[{profile_id}] Found 'View more answers'. Clicking...")
@@ -524,7 +533,7 @@ class BrowserManager:
                 time.sleep(3) # Wait for modal to open
             except Exception as e:
                 print(f"[{profile_id}] Error clicking View More: {e}")
-                return 0
+                return 0, []
             
             # 2. Modal interaction
             # Check if modal is present: //div[@role="dialog"]//div[@class='x1a2a7pz']
@@ -534,7 +543,7 @@ class BrowserManager:
                 modal_dialog = driver.find_element(By.XPATH, "//div[@role='dialog']//div[@class='x1a2a7pz']")
             except:
                 print(f"[{profile_id}] Modal dialog not found.")
-                return 0
+                return 0, []
             
             # 3. Scroll and Scan comments in modal
             time.sleep(2)
@@ -586,6 +595,32 @@ class BrowserManager:
                     if any(k in comment_text for k in keywords):
                         print(f"[{profile_id}] Found keyword match!")
                         
+                        # --- USER DEDUPLICATION ---
+                        # Attempt to find user ID link
+                        user_id = None
+                        try:
+                            # Look for any link with /user/ in href inside this item
+                            user_links = item.find_elements(By.XPATH, ".//a[contains(@href, '/user/')]")
+                            for link in user_links:
+                                href = link.get_attribute("href")
+                                if href:
+                                    match = re.search(r'/user/(\d+)', href)
+                                    if match:
+                                        user_id = match.group(1)
+                                        break
+                        except: pass
+                        
+                        if user_id:
+                            if user_id in previously_replied_users or user_id in new_replied_users:
+                                print(f"[{profile_id}] Skipping User {user_id} (Already replied).")
+                                continue
+                            # print(f"[{profile_id}] New User found: {user_id}")
+                        else:
+                            # If we can't find user ID, proceed safely? Or skip?
+                            # Usually safer to proceed but log. 
+                            # But if user wants strict strict, well..
+                            pass
+                        
                         # 5. Click Reply
                         # User XPath: .//div[text()='Reply']
                         reply_btns = item.find_elements(By.XPATH, ".//div[text()='Reply']")
@@ -634,10 +669,14 @@ class BrowserManager:
                                 active_elem.send_keys(Keys.ENTER)
                                 
                                 replies_made += 1
+                                if user_id:
+                                    new_replied_users.append(user_id)
+                                    
                                 print(f"[{profile_id}] Replied: {reply_text}")
                                 time.sleep(random.uniform(3, 5))
                             except Exception as e:
                                 print(f"[{profile_id}] Error sending keys: {e}")
+                        else:
                             print(f"[{profile_id}] Input span not found (found {len(lexical_spans)} spans)")
 
                 except Exception as e:
@@ -655,5 +694,4 @@ class BrowserManager:
         except Exception as e:
             print(f"Error in process_reply_comments: {e}")
             
-        return replies_made
-
+        return replies_made, new_replied_users
