@@ -109,7 +109,7 @@ class GeminiBot:
         except Exception as e:
             return {'status': 'die', 'message': f'Unknown error: {str(e)}'}
 
-    def analyze_content(self, post_text):
+    def analyze_content(self, post_text, custom_prompt=None):
         """
         Analyze the post content to determine if we should comment.
         Returns a context/intent string or None if irrelevant.
@@ -117,15 +117,18 @@ class GeminiBot:
         if not self.model:
             return None
         
-        prompt = f"""
-        Analyze this Facebook post content:
-        "{post_text}"
-        
-        Determine if the author is a potential customer looking for products or services, 
-        or if this is a discussion where I can introduce a product appropriately.
-        If yes, summarize the need. If no (e.g., spam, irrelevant, news), return "IGNORE".
-        Answer efficiently in 1 short sentence or "IGNORE".
-        """
+        if custom_prompt:
+            prompt = custom_prompt.replace("{post_text}", post_text)
+        else:
+            prompt = f"""
+            Analyze this Facebook post content:
+            "{post_text}"
+            
+            Determine if the author is a potential customer looking for products or services, 
+            or if this is a discussion where I can introduce a product appropriately.
+            If yes, summarize the need. If no (e.g., spam, irrelevant, news), return "IGNORE".
+            Answer efficiently in 1 short sentence or "IGNORE".
+            """
         
         try:
             response = self.model.generate_content(prompt)
@@ -137,18 +140,21 @@ class GeminiBot:
             print(f"Gemini Error: {e}")
             return None
 
-    def generate_reply(self, reason, context_text):
+    def generate_reply(self, reason, context_text, custom_prompt=None):
         if not self.model: return "Wow!"
         try:
-            prompt = f"""
-            You are a helpful Facebook community member.
-            Context Post: "{context_text}"
-            Reason to reply: {reason}
-            
-            Task: Write a short, natural, friendly, and engaging comment.
-            IMPORTANT: Detect the language of the Context Post. If it is Vietnamese, reply in Vietnamese. If English, reply in English.
-            Do not sound like a bot. Do not use hashtags. Keep it under 2 sentences.
-            """
+            if custom_prompt:
+                prompt = custom_prompt.replace("{reason}", reason).replace("{context_text}", context_text)
+            else:
+                prompt = f"""
+                You are a helpful Facebook community member.
+                Context Post: "{context_text}"
+                Reason to reply: {reason}
+                
+                Task: Write a short, natural, friendly, and engaging comment.
+                IMPORTANT: Detect the language of the Context Post. If it is Vietnamese, reply in Vietnamese. If English, reply in English.
+                Do not sound like a bot. Do not use hashtags. Keep it under 2 sentences.
+                """
             response = self.model.generate_content(prompt)
             return response.text.strip()
         except:
