@@ -216,19 +216,56 @@ class BrowserManager:
             return
         try:
             # Enable smooth scrolling CSS
-            driver.execute_script("document.documentElement.style.scrollBehavior = 'smooth';")
+            driver.execute_script("""
+                document.documentElement.style.scrollBehavior = 'smooth';
+                document.body.style.scrollBehavior = 'smooth';
+            """)
             
             for _ in range(scrolls):
-                # Smooth scroll with many small increments
+                # Get current scroll position
+                current_scroll = driver.execute_script("return window.pageYOffset;")
                 scroll_amount = random.randint(400, 700)  # Pixels to scroll
-                num_steps = random.randint(8, 12)  # More steps = smoother
+                target_scroll = current_scroll + scroll_amount
                 
-                for step in range(num_steps):
-                    driver.execute_script(f"window.scrollBy(0, {scroll_amount // num_steps});")
-                    time.sleep(random.uniform(0.05, 0.15))  # Very short pause
+                # Use smooth scroll with requestAnimationFrame for ultra-smooth scrolling
+                num_steps = random.randint(20, 30)  # More steps = much smoother
+                duration = random.uniform(0.8, 1.2)  # Duration in seconds
+                step_delay = duration / num_steps
+                
+                # Smooth scroll using JavaScript animation
+                driver.execute_script(f"""
+                    (function() {{
+                        const start = window.pageYOffset;
+                        const distance = {scroll_amount};
+                        const duration = {duration * 1000};
+                        const startTime = performance.now();
+                        
+                        function easeInOutQuad(t) {{
+                            return t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t;
+                        }}
+                        
+                        function animateScroll() {{
+                            const currentTime = performance.now();
+                            const elapsed = currentTime - startTime;
+                            const progress = Math.min(elapsed / duration, 1);
+                            const ease = easeInOutQuad(progress);
+                            
+                            window.scrollTo(0, start + distance * ease);
+                            
+                            if (progress < 1) {{
+                                requestAnimationFrame(animateScroll);
+                            }}
+                        }}
+                        
+                        requestAnimationFrame(animateScroll);
+                    }})();
+                """)
+                
+                # Wait for scroll animation to complete
+                time.sleep(duration + 0.1)
                 
                 # Brief pause after full scroll
-                time.sleep(random.uniform(1.0, 2.0))
+                time.sleep(random.uniform(0.5, 1.0))
         except:
             pass
 

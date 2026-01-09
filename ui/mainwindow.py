@@ -1,8 +1,9 @@
 from PyQt5.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
                              QPushButton, QTableWidget, QTableWidgetItem, QLabel, 
                              QLineEdit, QTextEdit, QHeaderView, QGroupBox, QMessageBox,
-                             QSpinBox, QDoubleSpinBox, QCheckBox, QTabWidget, QComboBox)
-from PyQt5.QtCore import pyqtSlot, Qt
+                             QSpinBox, QDoubleSpinBox, QCheckBox, QTabWidget, QComboBox,
+                             QTimeEdit)
+from PyQt5.QtCore import pyqtSlot, Qt, QTimer
 from core.worker import AutomationWorker
 import datetime
 import json
@@ -27,6 +28,10 @@ class MainWindow(QMainWindow):
         self.keyword_list_data = data.get("filtering_keywords", "") # Load keywords
         self.ui_lang = data.get("ui_lang", "English")
         self.name_lang = data.get("name_lang", "English")
+        self.schedule_enabled = data.get("schedule_enabled", False)
+        self.schedule_time = data.get("schedule_time", "09:00")
+        self.schedule_daily = data.get("schedule_daily", True)
+        self.schedule_last_run = data.get("schedule_last_run", None)
         
         # Central Widget
         central_widget = QWidget()
@@ -197,6 +202,46 @@ class MainWindow(QMainWindow):
         self.lang_group.setLayout(lang_layout)
         settings_tab_layout.addWidget(self.lang_group)
         
+        # --- Schedule Settings ---
+        self.schedule_group = QGroupBox("Schedule / Hẹn Giờ")
+        schedule_layout = QVBoxLayout()
+        
+        # Enable Schedule Checkbox
+        self.schedule_enable_check = QCheckBox("Enable Scheduled Start / Bật Hẹn Giờ")
+        self.schedule_enable_check.setChecked(self.schedule_enabled)
+        self.schedule_enable_check.stateChanged.connect(self.on_schedule_enabled_changed)
+        schedule_layout.addWidget(self.schedule_enable_check)
+        
+        # Time Selection
+        time_layout = QHBoxLayout()
+        self.schedule_time_label = QLabel("Start Time / Giờ Bắt Đầu:")
+        time_layout.addWidget(self.schedule_time_label)
+        
+        self.schedule_time_edit = QTimeEdit()
+        self.schedule_time_edit.setDisplayFormat("HH:mm")
+        # Parse saved time
+        try:
+            hour, minute = map(int, self.schedule_time.split(":"))
+            from PyQt5.QtCore import QTime
+            self.schedule_time_edit.setTime(QTime(hour, minute))
+        except:
+            from PyQt5.QtCore import QTime
+            self.schedule_time_edit.setTime(QTime(9, 0))
+        time_layout.addWidget(self.schedule_time_edit)
+        schedule_layout.addLayout(time_layout)
+        
+        # Daily Schedule Checkbox
+        self.schedule_daily_check = QCheckBox("Repeat Daily / Lặp Lại Hàng Ngày")
+        self.schedule_daily_check.setChecked(self.schedule_daily)
+        schedule_layout.addWidget(self.schedule_daily_check)
+        
+        # Status Label
+        self.schedule_status_label = QLabel("Status: Inactive / Trạng thái: Không hoạt động")
+        schedule_layout.addWidget(self.schedule_status_label)
+        
+        self.schedule_group.setLayout(schedule_layout)
+        settings_tab_layout.addWidget(self.schedule_group)
+        
         # Save Button
         self.save_settings_btn = QPushButton("Save All Settings")
         self.save_settings_btn.clicked.connect(self.save_settings)
@@ -204,6 +249,17 @@ class MainWindow(QMainWindow):
         
         settings_tab_layout.addStretch()
         self.tabs.addTab(self.settings_tab, "Settings")
+        
+        # ================== TAB 5: HELP / HƯỚNG DẪN ==================
+        self.help_tab = QWidget()
+        help_layout = QVBoxLayout(self.help_tab)
+        
+        self.help_text = QTextEdit()
+        self.help_text.setReadOnly(True)
+        self.help_text.setStyleSheet("font-size: 11px; line-height: 1.6;")
+        help_layout.addWidget(self.help_text)
+        
+        self.tabs.addTab(self.help_tab, "Help / Hướng Dẫn")
 
         # Initialize Data
         self.workers = {}
@@ -214,7 +270,14 @@ class MainWindow(QMainWindow):
         self.ui_lang_combo.setCurrentText(self.ui_lang)
         self.name_gen_combo.setCurrentText(self.name_lang)
         
+        # Initialize Schedule Timer
+        self.schedule_timer = QTimer()
+        self.schedule_timer.timeout.connect(self.check_schedule)
+        self.schedule_timer.start(60000)  # Check every minute
+        
         self.update_ui_text()
+        self.update_schedule_status()
+        self.update_help_text()
         self.log("Application started.")
 
     def load_data(self):
@@ -231,6 +294,8 @@ class MainWindow(QMainWindow):
 
     def save_data(self):
         try:
+            # Get schedule time
+            schedule_time_str = self.schedule_time_edit.time().toString("HH:mm")
             data = {
                 "names": self.profile_names,
                 "count": self.profile_count,
@@ -241,6 +306,10 @@ class MainWindow(QMainWindow):
                 "filtering_keywords": self.keyword_input.toPlainText(),
                 "ui_lang": getattr(self, "ui_lang", "English"),
                 "name_lang": getattr(self, "name_lang", "English"),
+                "schedule_enabled": self.schedule_enable_check.isChecked(),
+                "schedule_time": schedule_time_str,
+                "schedule_daily": self.schedule_daily_check.isChecked(),
+                "schedule_last_run": getattr(self, "schedule_last_run", None),
                 "settings": {
                     "width": self.width_spin.value(),
                     "height": self.height_spin.value(),
@@ -268,6 +337,10 @@ class MainWindow(QMainWindow):
     def save_settings(self):
         # We just call save_data to persist everything
         self.save_data()
+        self.schedule_enabled = self.schedule_enable_check.isChecked()
+        self.schedule_time = self.schedule_time_edit.time().toString("HH:mm")
+        self.schedule_daily = self.schedule_daily_check.isChecked()
+        self.update_schedule_status()
         self.log("Settings saved.")
 
     # Alias for compatibility
@@ -307,11 +380,25 @@ class MainWindow(QMainWindow):
         cookie_item = QTableWidgetItem(cookie_val)
         self.table.setItem(row_idx, 4, cookie_item)
         
-        # 5: Toggle Button
+        # 5: Controls (Start/Stop and Delete buttons)
+        controls_widget = QWidget()
+        controls_layout = QHBoxLayout(controls_widget)
+        controls_layout.setContentsMargins(2, 2, 2, 2)
+        controls_layout.setSpacing(5)
+        
+        # Start/Stop Button
         btn = QPushButton("Start")
-        btn.setStyleSheet("background-color: #4CAF50; color: white; font-weight: bold;")
+        btn.setStyleSheet("background-color: #4CAF50; color: white; font-weight: bold; padding: 5px;")
         btn.clicked.connect(lambda checked, pid=int(profile_id): self.toggle_single_worker(pid))
-        self.table.setCellWidget(row_idx, 5, btn)
+        controls_layout.addWidget(btn)
+        
+        # Delete Button
+        delete_btn = QPushButton("Delete")
+        delete_btn.setStyleSheet("background-color: #f44336; color: white; font-weight: bold; padding: 5px;")
+        delete_btn.clicked.connect(lambda checked, pid=int(profile_id): self.delete_profile(pid))
+        controls_layout.addWidget(delete_btn)
+        
+        self.table.setCellWidget(row_idx, 5, controls_widget)
 
     def add_profile(self):
         self.profile_count += 1
@@ -333,6 +420,92 @@ class MainWindow(QMainWindow):
         
         self.save_data()
         self.log(f"Added Profile {self.profile_count}.")
+    
+    def delete_profile(self, profile_id):
+        """Delete a profile by ID"""
+        # Check if profile is running
+        if profile_id in self.workers and self.workers[profile_id].isRunning():
+            reply = QMessageBox.question(
+                self, 
+                "Confirm Delete", 
+                f"Profile {profile_id} is currently running. Stop and delete?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No
+            )
+            if reply == QMessageBox.No:
+                return
+            # Stop the worker
+            self.stop_single_worker(profile_id)
+        
+        # Confirm deletion
+        profile_name = self.profile_names.get(str(profile_id), f"Profile {profile_id}")
+        reply = QMessageBox.question(
+            self, 
+            "Confirm Delete", 
+            f"Are you sure you want to delete '{profile_name}' (Profile {profile_id})?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No
+        )
+        
+        if reply == QMessageBox.No:
+            return
+        
+        # Remove from workers if exists
+        if profile_id in self.workers:
+            if self.workers[profile_id].isRunning():
+                self.workers[profile_id].stop()
+            del self.workers[profile_id]
+        
+        # Remove from data
+        profile_id_str = str(profile_id)
+        if profile_id_str in self.profile_names:
+            del self.profile_names[profile_id_str]
+        if profile_id_str in self.profile_proxies:
+            del self.profile_proxies[profile_id_str]
+        if profile_id_str in self.profile_cookies:
+            del self.profile_cookies[profile_id_str]
+        
+        # Rebuild profile data with sequential IDs
+        old_names = self.profile_names.copy()
+        old_proxies = self.profile_proxies.copy()
+        old_cookies = self.profile_cookies.copy()
+        
+        self.profile_names = {}
+        self.profile_proxies = {}
+        self.profile_cookies = {}
+        
+        new_id = 1
+        for old_id in sorted([int(k) for k in old_names.keys() if k != profile_id_str]):
+            self.profile_names[str(new_id)] = old_names[str(old_id)]
+            if str(old_id) in old_proxies:
+                self.profile_proxies[str(new_id)] = old_proxies[str(old_id)]
+            if str(old_id) in old_cookies:
+                self.profile_cookies[str(new_id)] = old_cookies[str(old_id)]
+            new_id += 1
+        
+        # Update profile count
+        self.profile_count -= 1
+        if self.profile_count < 1:
+            self.profile_count = 1
+        
+        # Rebuild workers dict with new IDs
+        old_workers = self.workers.copy()
+        self.workers = {}
+        new_worker_id = 1
+        for old_worker_id in sorted(old_workers.keys()):
+            if old_worker_id != profile_id:
+                self.workers[new_worker_id] = old_workers[old_worker_id]
+                new_worker_id += 1
+        
+        # Refresh table
+        self.is_initializing_table = True
+        self.table.setRowCount(self.profile_count)
+        for i in range(self.profile_count):
+            self.render_row(i)
+        self.is_initializing_table = False
+        
+        self.save_data()
+        self.log(f"Deleted Profile {profile_id} ({profile_name}).")
 
     def on_table_item_changed(self, item):
         if self.is_initializing_table: return
@@ -454,21 +627,96 @@ class MainWindow(QMainWindow):
         else:
             item.setForeground(Qt.darkGreen)
             
-        # Update Toggle Button (Column 5)
-        btn = self.table.cellWidget(row, 5)
-        if btn:
-            if status in ["Stopped", "Error", "Idle"]:
-                btn.setText("Start")
-                btn.setStyleSheet("background-color: #4CAF50; color: white; font-weight: bold;")
-            else:
-                btn.setText("Stop")
-                btn.setStyleSheet("background-color: #f44336; color: white; font-weight: bold;")
+        # Update Toggle Button (Column 5 - first button in controls widget)
+        controls_widget = self.table.cellWidget(row, 5)
+        if controls_widget:
+            # Find the first button (Start/Stop button)
+            layout = controls_widget.layout()
+            if layout and layout.count() > 0:
+                btn = layout.itemAt(0).widget()
+                if isinstance(btn, QPushButton):
+                    if status in ["Stopped", "Error", "Idle"]:
+                        btn.setText("Start")
+                        btn.setStyleSheet("background-color: #4CAF50; color: white; font-weight: bold; padding: 5px;")
+                    else:
+                        btn.setText("Stop")
+                        btn.setStyleSheet("background-color: #f44336; color: white; font-weight: bold; padding: 5px;")
 
     def update_action(self, row, action):
         self.table.item(row, 2).setText(action)
 
     def on_worker_finished(self, row):
         self.update_status(row, "Stopped")
+    def on_schedule_enabled_changed(self):
+        self.schedule_enabled = self.schedule_enable_check.isChecked()
+        self.save_data()
+        self.update_schedule_status()
+        if self.schedule_enabled:
+            self.log("Schedule enabled. Workers will start automatically at the scheduled time.")
+        else:
+            self.log("Schedule disabled.")
+    
+    def update_schedule_status(self):
+        if not hasattr(self, 'schedule_status_label'):
+            return
+        
+        t = {
+            "English": {
+                "schedule_status_active": "Status: Active - Will start at",
+                "schedule_status_inactive": "Status: Inactive",
+            },
+            "Vietnamese": {
+                "schedule_status_active": "Trạng thái: Đang hoạt động - Sẽ chạy lúc",
+                "schedule_status_inactive": "Trạng thái: Không hoạt động",
+            }
+        }
+        
+        lang_texts = t.get(self.ui_lang, t["English"])
+        
+        if self.schedule_enable_check.isChecked():
+            schedule_time_str = self.schedule_time_edit.time().toString("HH:mm")
+            status_text = f"{lang_texts['schedule_status_active']} {schedule_time_str}"
+            if self.schedule_daily_check.isChecked():
+                status_text += " (Daily)" if self.ui_lang == "English" else " (Hàng ngày)"
+            self.schedule_status_label.setText(status_text)
+        else:
+            self.schedule_status_label.setText(lang_texts['schedule_status_inactive'])
+    
+    def check_schedule(self):
+        """Check if it's time to start workers based on schedule"""
+        if not self.schedule_enable_check.isChecked():
+            return
+        
+        # Don't start if workers are already running
+        if any(w.isRunning() for w in self.workers.values()):
+            return
+        
+        current_time = datetime.datetime.now()
+        schedule_time = self.schedule_time_edit.time()
+        scheduled_datetime = datetime.datetime.combine(
+            current_time.date(),
+            datetime.time(schedule_time.hour(), schedule_time.minute())
+        )
+        
+        # Check if we're within 1 minute of the scheduled time
+        time_diff = abs((current_time - scheduled_datetime).total_seconds())
+        
+        if time_diff <= 60:  # Within 1 minute
+            # Check if we've already run today (for daily schedule)
+            if self.schedule_daily_check.isChecked():
+                today = current_time.date().isoformat()
+                if self.schedule_last_run == today:
+                    return  # Already ran today
+                self.schedule_last_run = today
+            else:
+                # One-time schedule - check if we've already run
+                if self.schedule_last_run is not None:
+                    return  # Already ran
+                self.schedule_last_run = current_time.isoformat()
+            
+            self.save_data()
+            self.log(f"Schedule triggered! Starting all workers at {schedule_time.toString('HH:mm')}...")
+            self.start_all_workers()
 
     def apply_language_settings(self):
         new_ui_lang = self.ui_lang_combo.currentText()
@@ -479,6 +727,7 @@ class MainWindow(QMainWindow):
         
         self.save_data()
         self.update_ui_text()
+        self.update_help_text()
         QMessageBox.information(self, "Success", "Language settings saved.")
 
     def update_ui_text(self):
@@ -489,6 +738,7 @@ class MainWindow(QMainWindow):
                 "start_all": "Start All",
                 "stop_all": "Stop All",
                 "add_profile": "+ Add Profile",
+                "delete_profile": "Delete",
                 "save_groups": "Save Groups",
                 "save_comments": "Save Comments",
                 "save_settings": "Save All Settings",
@@ -523,12 +773,20 @@ class MainWindow(QMainWindow):
                 "lang_group": "Language Settings",
                 "ui_lang_label": "Interface Language:",
                 "name_lang_label": "Profile Name Language:",
+                # Settings - Schedule
+                "schedule_group": "Schedule",
+                "schedule_enable": "Enable Scheduled Start",
+                "schedule_time_label": "Start Time:",
+                "schedule_daily": "Repeat Daily",
+                # Help Tab
+                "help_tab": "Help",
             },
             "Vietnamese": {
                 # Buttons
                 "start_all": "Chạy Tất Cả",
                 "stop_all": "Dừng Tất Cả",
                "add_profile": "+ Thêm Profile",
+                "delete_profile": "Xóa",
                 "save_groups": "Lưu Nhóm",
                 "save_comments": "Lưu Bình Luận",
                 "save_settings": "Lưu Toàn Bộ",
@@ -563,6 +821,13 @@ class MainWindow(QMainWindow):
                 "lang_group": "Cài Đặt Ngôn Ngữ",
                 "ui_lang_label": "Ngôn ngữ giao diện:",
                 "name_lang_label": "Ngôn ngữ tên profile:",
+                # Settings - Schedule
+                "schedule_group": "Hẹn Giờ",
+                "schedule_enable": "Bật Hẹn Giờ Chạy",
+                "schedule_time_label": "Giờ Bắt Đầu:",
+                "schedule_daily": "Lặp Lại Hàng Ngày",
+                # Help Tab
+                "help_tab": "Hướng Dẫn",
             }
         }
         
@@ -582,6 +847,10 @@ class MainWindow(QMainWindow):
         self.tabs.setTabText(1, t["groups"])
         self.tabs.setTabText(2, t["comments"])
         self.tabs.setTabText(3, t["settings"])
+        self.tabs.setTabText(4, t["help_tab"])
+        
+        # Update help text
+        self.update_help_text()
         
         # Table Headers
         self.table.setHorizontalHeaderLabels([
@@ -607,3 +876,214 @@ class MainWindow(QMainWindow):
         self.lang_group.setTitle(t["lang_group"])
         self.ui_lang_label.setText(t["ui_lang_label"])
         self.name_lang_label.setText(t["name_lang_label"])
+        
+        # Schedule
+        self.schedule_group.setTitle(t["schedule_group"])
+        self.schedule_enable_check.setText(t["schedule_enable"])
+        self.schedule_time_label.setText(t["schedule_time_label"])
+        self.schedule_daily_check.setText(t["schedule_daily"])
+        self.update_schedule_status()
+    
+    def update_help_text(self):
+        """Update help text based on current language"""
+        if not hasattr(self, 'help_text'):
+            return
+        
+        help_content = {
+            "English": """
+<h2>📖 User Guide</h2>
+
+<h3>1. Dashboard Tab</h3>
+<p><b>Profile Management:</b></p>
+<ul>
+    <li><b>Add Profile:</b> Click "+ Add Profile" button to create a new profile</li>
+    <li><b>Edit Profile:</b> Click on Profile Name, Proxy, or Cookie fields to edit</li>
+    <li><b>Delete Profile:</b> Click "Delete" button in the Controls column</li>
+    <li><b>Start/Stop:</b> Use "Start" or "Stop" button for individual profiles, or "Start All"/"Stop All" for all profiles</li>
+</ul>
+
+<p><b>Profile Configuration:</b></p>
+<ul>
+    <li><b>Profile Name:</b> Edit directly in the table</li>
+    <li><b>Proxy:</b> Format: IP:Port (e.g., 192.168.1.1:8080)</li>
+    <li><b>Cookie:</b> Paste Netscape or JSON format cookie</li>
+</ul>
+
+<h3>2. Groups List Tab</h3>
+<ul>
+    <li>Paste Facebook group URLs (one per line)</li>
+    <li>Example: https://www.facebook.com/groups/example1</li>
+    <li>Click "Save Groups" to save your list</li>
+</ul>
+
+<h3>3. Comments Tab</h3>
+<p><b>Filtering Keywords:</b></p>
+<ul>
+    <li>Enter keywords (one per line) that posts MUST contain</li>
+    <li>If empty, all posts will be processed</li>
+    <li>Example: mua, bán, cần tìm</li>
+</ul>
+
+<p><b>Fallback Comments:</b></p>
+<ul>
+    <li>Enter comments to use when AI decides to ignore a post</li>
+    <li>One comment per line</li>
+    <li>Example: Tuyệt vời, Inbox mình nhé, Xin giá</li>
+</ul>
+
+<h3>4. Settings Tab</h3>
+<p><b>Gemini API:</b></p>
+<ul>
+    <li>Enter your Gemini API key</li>
+    <li>Get your key from: https://makersuite.google.com/app/apikey</li>
+</ul>
+
+<p><b>Browser Window:</b></p>
+<ul>
+    <li><b>Width/Height:</b> Set browser window size</li>
+    <li><b>Scale:</b> Adjust display scale (0.1 - 3.0)</li>
+    <li><b>Mobile Mode:</b> Enable mobile view</li>
+</ul>
+
+<p><b>Schedule:</b></p>
+<ul>
+    <li>Enable scheduled start to automatically run profiles at a specific time</li>
+    <li>Set start time (HH:mm format)</li>
+    <li>Enable "Repeat Daily" for daily automation</li>
+</ul>
+
+<p><b>Language Settings:</b></p>
+<ul>
+    <li>Choose interface language (English/Vietnamese)</li>
+    <li>Choose profile name generation language</li>
+</ul>
+
+<h3>5. How It Works</h3>
+<ol>
+    <li>Configure your profiles with cookies and proxies (optional)</li>
+    <li>Add Facebook group URLs</li>
+    <li>Set up filtering keywords and fallback comments</li>
+    <li>Enter your Gemini API key</li>
+    <li>Click "Start All" or start individual profiles</li>
+    <li>The bot will automatically:
+        <ul>
+            <li>Join groups if needed</li>
+            <li>Scroll through posts</li>
+            <li>Analyze posts using AI</li>
+            <li>Comment on relevant posts</li>
+        </ul>
+    </li>
+</ol>
+
+<h3>⚠️ Important Notes</h3>
+<ul>
+    <li>Always use valid cookies for Facebook accounts</li>
+    <li>Don't run too many profiles simultaneously to avoid detection</li>
+    <li>Use proxies to avoid IP bans</li>
+    <li>Monitor the log area for status updates</li>
+    <li>Stop profiles before closing the application</li>
+</ul>
+
+<p><b>Created by: @huyit32</b></p>
+            """,
+            "Vietnamese": """
+<h2>📖 Hướng Dẫn Sử Dụng</h2>
+
+<h3>1. Tab Bảng Điều Khiển</h3>
+<p><b>Quản Lý Profile:</b></p>
+<ul>
+    <li><b>Thêm Profile:</b> Nhấn nút "+ Thêm Profile" để tạo profile mới</li>
+    <li><b>Sửa Profile:</b> Nhấn vào các ô Tên Profile, Proxy, hoặc Cookie để chỉnh sửa</li>
+    <li><b>Xóa Profile:</b> Nhấn nút "Xóa" trong cột Điều Khiển</li>
+    <li><b>Chạy/Dừng:</b> Dùng nút "Start"/"Stop" cho từng profile, hoặc "Chạy Tất Cả"/"Dừng Tất Cả" cho tất cả</li>
+</ul>
+
+<p><b>Cấu Hình Profile:</b></p>
+<ul>
+    <li><b>Tên Profile:</b> Sửa trực tiếp trong bảng</li>
+    <li><b>Proxy:</b> Định dạng: IP:Port (ví dụ: 192.168.1.1:8080)</li>
+    <li><b>Cookie:</b> Dán cookie định dạng Netscape hoặc JSON</li>
+</ul>
+
+<h3>2. Tab Danh Sách Nhóm</h3>
+<ul>
+    <li>Dán link các nhóm Facebook (mỗi dòng một link)</li>
+    <li>Ví dụ: https://www.facebook.com/groups/example1</li>
+    <li>Nhấn "Lưu Nhóm" để lưu danh sách</li>
+</ul>
+
+<h3>3. Tab Bình Luận</h3>
+<p><b>Từ Khóa Lọc:</b></p>
+<ul>
+    <li>Nhập từ khóa (mỗi dòng một từ) mà bài viết PHẢI chứa</li>
+    <li>Để trống nếu muốn xử lý tất cả bài viết</li>
+    <li>Ví dụ: mua, bán, cần tìm</li>
+</ul>
+
+<p><b>Bình Luận Dự Phòng:</b></p>
+<ul>
+    <li>Nhập các bình luận dùng khi AI quyết định bỏ qua bài viết</li>
+    <li>Mỗi dòng một bình luận</li>
+    <li>Ví dụ: Tuyệt vời, Inbox mình nhé, Xin giá</li>
+</ul>
+
+<h3>4. Tab Cài Đặt</h3>
+<p><b>Gemini API:</b></p>
+<ul>
+    <li>Nhập khóa API Gemini của bạn</li>
+    <li>Lấy khóa tại: https://makersuite.google.com/app/apikey</li>
+</ul>
+
+<p><b>Cửa Sổ Trình Duyệt:</b></p>
+<ul>
+    <li><b>Rộng/Cao:</b> Đặt kích thước cửa sổ trình duyệt</li>
+    <li><b>Tỷ Lệ:</b> Điều chỉnh tỷ lệ hiển thị (0.1 - 3.0)</li>
+    <li><b>Chế Độ Di Động:</b> Bật chế độ xem mobile</li>
+</ul>
+
+<p><b>Hẹn Giờ:</b></p>
+<ul>
+    <li>Bật hẹn giờ để tự động chạy profiles vào giờ đã đặt</li>
+    <li>Đặt giờ bắt đầu (định dạng HH:mm)</li>
+    <li>Bật "Lặp Lại Hàng Ngày" để tự động chạy mỗi ngày</li>
+</ul>
+
+<p><b>Cài Đặt Ngôn Ngữ:</b></p>
+<ul>
+    <li>Chọn ngôn ngữ giao diện (Tiếng Anh/Tiếng Việt)</li>
+    <li>Chọn ngôn ngữ tạo tên profile</li>
+</ul>
+
+<h3>5. Cách Hoạt Động</h3>
+<ol>
+    <li>Cấu hình profiles với cookie và proxy (tùy chọn)</li>
+    <li>Thêm link các nhóm Facebook</li>
+    <li>Thiết lập từ khóa lọc và bình luận dự phòng</li>
+    <li>Nhập khóa API Gemini</li>
+    <li>Nhấn "Chạy Tất Cả" hoặc chạy từng profile</li>
+    <li>Bot sẽ tự động:
+        <ul>
+            <li>Tham gia nhóm nếu cần</li>
+            <li>Cuộn qua các bài viết</li>
+            <li>Phân tích bài viết bằng AI</li>
+            <li>Bình luận vào các bài viết liên quan</li>
+        </ul>
+    </li>
+</ol>
+
+<h3>⚠️ Lưu Ý Quan Trọng</h3>
+<ul>
+    <li>Luôn sử dụng cookie hợp lệ cho tài khoản Facebook</li>
+    <li>Không chạy quá nhiều profiles cùng lúc để tránh bị phát hiện</li>
+    <li>Sử dụng proxy để tránh bị chặn IP</li>
+    <li>Theo dõi vùng log để cập nhật trạng thái</li>
+    <li>Dừng profiles trước khi đóng ứng dụng</li>
+</ul>
+
+<p><b>Được tạo bởi: @huyit32</b></p>
+            """
+        }
+        
+        lang = getattr(self, 'ui_lang', 'English')
+        content = help_content.get(lang, help_content['English'])
+        self.help_text.setHtml(content)

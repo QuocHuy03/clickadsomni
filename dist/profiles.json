@@ -1,0 +1,39 @@
+{
+  "names": {
+    "1": "Profile 1",
+    "2": "Profile 2",
+    "3": "Profile 3",
+    "4": "Profile 4",
+    "5": "Profile 5"
+  },
+  "count": 5,
+  "proxies": {
+    "1": "",
+    "2": "",
+    "3": "",
+    "4": "",
+    "5": ""
+  },
+  "cookies": {
+    "1": "",
+    "2": "",
+    "3": "",
+    "4": "",
+    "5": ""
+  },
+  "groups": "",
+  "fallback_comments": "",
+  "filtering_keywords": "",
+  "ui_lang": "English",
+  "name_lang": "English",
+  "schedule_enabled": false,
+  "schedule_time": "09:00",
+  "schedule_daily": true,
+  "schedule_last_run": null,
+  "settings": {
+    "width": 500,
+    "height": 600,
+    "scale": 0.7,
+    "is_mobile": false
+  }
+}
