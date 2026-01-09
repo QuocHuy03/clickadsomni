@@ -7,7 +7,7 @@
   },
   "count": 4,
   "proxies": {
-    "1": "",
+    "1": "103.164.154.44:1223:Vilas:Hien0104",
     "2": "",
     "3": "",
     "4": ""
@@ -24,9 +24,13 @@
     "2": "https://www.facebook.com/groups/4387300028062377"
   },
   "fallback_comments": "tuyệt vời\nib em",
+  "profile_comments": {},
   "filtering_keywords": "",
+  "profile_keywords": {},
   "analyze_prompt": "",
+  "profile_analyze_prompts": {},
   "reply_prompt": "",
+  "profile_reply_prompts": {},
   "daily_limit": 20,
   "comment_limit": 1,
   "delay_range": [

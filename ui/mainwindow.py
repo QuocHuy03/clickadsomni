@@ -25,15 +25,19 @@ class MainWindow(QMainWindow):
         self.profile_settings = data.get("settings", {"width": 500, "height": 600, "scale": 0.7, "is_mobile": False})
         self.group_list_data = data.get("groups", "") # Global groups
         self.profile_groups_data = data.get("profile_groups", {}) # Per-profile groups
-        self.comment_list_data = data.get("fallback_comments", "")
-        self.keyword_list_data = data.get("filtering_keywords", "") # Load keywords
+        self.comment_list_data = data.get("fallback_comments", "") # Global fallback
+        self.profile_comments_data = data.get("profile_comments", {})
+        self.keyword_list_data = data.get("filtering_keywords", "") # Global keywords
+        self.profile_keywords_data = data.get("profile_keywords", {})
         self.ui_lang = data.get("ui_lang", "English")
         self.name_lang = data.get("name_lang", "English")
         self.daily_limit_data = data.get("daily_limit", 20)
         self.comment_limit_data = data.get("comment_limit", 1)
         self.delay_range_data = data.get("delay_range", [30, 60])
         self.analyze_prompt_data = data.get("analyze_prompt", "")
+        self.profile_analyze_prompts_data = data.get("profile_analyze_prompts", {})
         self.reply_prompt_data = data.get("reply_prompt", "")
+        self.profile_reply_prompts_data = data.get("profile_reply_prompts", {})
         self.schedule_enabled = data.get("schedule_enabled", False)
         self.schedule_time = data.get("schedule_time", "09:00")
         self.schedule_daily = data.get("schedule_daily", True)
@@ -129,6 +133,20 @@ class MainWindow(QMainWindow):
         self.comments_tab = QWidget()
         comments_layout = QVBoxLayout(self.comments_tab)
         
+        # Profile Selector for Comments
+        comment_header_layout = QHBoxLayout()
+        self.comment_profile_label = QLabel("Select Profile / Chọn Profile:")
+        comment_header_layout.addWidget(self.comment_profile_label)
+        self.comment_profile_selector = QComboBox()
+        self.comment_profile_selector.addItem("Global / Tất cả", "global")
+        for i in range(1, self.profile_count + 1):
+            name = self.profile_names.get(str(i), f"Profile {i}")
+            self.comment_profile_selector.addItem(f"[{i}] {name}", str(i))
+        self.comment_profile_selector.currentIndexChanged.connect(self.on_comment_profile_changed)
+        comment_header_layout.addWidget(self.comment_profile_selector)
+        comment_header_layout.addStretch()
+        comments_layout.addLayout(comment_header_layout)
+
         self.keyword_label = QLabel("Filtering Keywords (post MUST contain one of these to comment, empty = all):")
         comments_layout.addWidget(self.keyword_label)
         self.keyword_input = QTextEdit()
@@ -327,7 +345,48 @@ class MainWindow(QMainWindow):
         settings_tab_layout.addStretch()
         self.tabs.addTab(self.settings_tab, "Settings")
         
-        # ================== TAB 5: HELP / HƯỚNG DẪN ==================
+        # ================== TAB 5: HISTORY / LỊCH SỬ ==================
+        self.history_tab = QWidget()
+        history_layout = QVBoxLayout(self.history_tab)
+        
+        # Controls
+        hist_controls = QHBoxLayout()
+        
+        self.history_filter_label = QLabel("Filter Profile:")
+        hist_controls.addWidget(self.history_filter_label)
+        
+        self.history_profile_filter = QComboBox()
+        self.history_profile_filter.addItem("All / Tất cả", "all")
+        # Items for filter will be updated when loading UI or on show, 
+        # but for simplicity let's populate them now or in load_history_ui
+        self.history_profile_filter.currentIndexChanged.connect(self.load_history_ui)
+        hist_controls.addWidget(self.history_profile_filter)
+
+        self.refresh_hist_btn = QPushButton("Refresh History / Tải lại")
+        self.refresh_hist_btn.clicked.connect(self.load_history_ui)
+        hist_controls.addWidget(self.refresh_hist_btn)
+        
+        self.clear_hist_btn = QPushButton("Clear History / Xóa lịch sử")
+        self.clear_hist_btn.setStyleSheet("background-color: #f44336; color: white;")
+        self.clear_hist_btn.clicked.connect(self.clear_history_data)
+        hist_controls.addWidget(self.clear_hist_btn)
+        
+        hist_controls.addStretch()
+        history_layout.addLayout(hist_controls)
+        
+        # History Table
+        self.hist_table = QTableWidget()
+        self.hist_table.setColumnCount(4)
+        self.hist_table.setHorizontalHeaderLabels(["Profile ID", "Post ID", "Link Posts", "Timestamp / Thời gian"])
+        self.hist_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.hist_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.hist_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.hist_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        history_layout.addWidget(self.hist_table)
+        
+        self.tabs.addTab(self.history_tab, "History")
+        
+        # ================== TAB 6: HELP / HƯỚNG DẪN ==================
         self.help_tab = QWidget()
         help_layout = QVBoxLayout(self.help_tab)
         
@@ -351,6 +410,15 @@ class MainWindow(QMainWindow):
         self.schedule_timer = QTimer()
         self.schedule_timer.timeout.connect(self.check_schedule)
         self.schedule_timer.start(60000)  # Check every minute
+        
+        # History Auto-Refresh Timer
+        self.last_history_mtime = 0
+        self.history_timer = QTimer()
+        self.history_timer.timeout.connect(self.check_history_update)
+        self.history_timer.start(2000) # Check every 2 seconds
+        
+        # Connect Table Double Click
+        self.hist_table.cellDoubleClicked.connect(self.on_history_cell_double_clicked)
         
         self.update_ui_text()
         self.update_schedule_status()
@@ -380,10 +448,14 @@ class MainWindow(QMainWindow):
                 "cookies": self.profile_cookies,
                 "groups": self.group_list_data, # Global groups
                 "profile_groups": self.profile_groups_data, # Per-profile groups
-                "fallback_comments": self.comment_input.toPlainText(),
-                "filtering_keywords": self.keyword_input.toPlainText(),
-                "analyze_prompt": self.analyze_prompt_input.toPlainText(),
-                "reply_prompt": self.reply_prompt_input.toPlainText(),
+                "fallback_comments": self.comment_list_data,
+                "profile_comments": self.profile_comments_data,
+                "filtering_keywords": self.keyword_list_data,
+                "profile_keywords": self.profile_keywords_data,
+                "analyze_prompt": self.analyze_prompt_data,
+                "profile_analyze_prompts": self.profile_analyze_prompts_data,
+                "reply_prompt": self.reply_prompt_data,
+                "profile_reply_prompts": self.profile_reply_prompts_data,
                 "daily_limit": self.daily_limit_spin.value(),
                 "comment_limit": self.comment_limit_spin.value(),
                 "delay_range": [self.delay_min_spin.value(), self.delay_max_spin.value()],
@@ -429,9 +501,39 @@ class MainWindow(QMainWindow):
         self.save_data()
         self.log(f"Groups saved for {self.group_profile_selector.currentText()}.")
 
+    def on_comment_profile_changed(self, index):
+        profile_id = self.comment_profile_selector.currentData()
+        if profile_id == "global":
+            self.keyword_input.setText(self.keyword_list_data)
+            self.comment_input.setText(self.comment_list_data)
+            self.analyze_prompt_input.setText(self.analyze_prompt_data)
+            self.reply_prompt_input.setText(self.reply_prompt_data)
+        else:
+            self.keyword_input.setText(self.profile_keywords_data.get(profile_id, ""))
+            self.comment_input.setText(self.profile_comments_data.get(profile_id, ""))
+            self.analyze_prompt_input.setText(self.profile_analyze_prompts_data.get(profile_id, ""))
+            self.reply_prompt_input.setText(self.profile_reply_prompts_data.get(profile_id, ""))
+
     def save_comments(self):
+        profile_id = self.comment_profile_selector.currentData()
+        keywords = self.keyword_input.toPlainText()
+        comments = self.comment_input.toPlainText()
+        analyze = self.analyze_prompt_input.toPlainText()
+        reply = self.reply_prompt_input.toPlainText()
+        
+        if profile_id == "global":
+            self.keyword_list_data = keywords
+            self.comment_list_data = comments
+            self.analyze_prompt_data = analyze
+            self.reply_prompt_data = reply
+        else:
+            self.profile_keywords_data[profile_id] = keywords
+            self.profile_comments_data[profile_id] = comments
+            self.profile_analyze_prompts_data[profile_id] = analyze
+            self.profile_reply_prompts_data[profile_id] = reply
+            
         self.save_data()
-        self.log("Comments saved.")
+        self.log(f"Comment settings saved for {self.comment_profile_selector.currentText()}.")
 
     # Alias for compatibility
     def save_profiles(self):
@@ -643,6 +745,105 @@ class MainWindow(QMainWindow):
         timestamp = datetime.datetime.now().strftime("%H:%M:%S")
         self.log_area.append(f"[{timestamp}] {message}")
 
+    def load_history_ui(self):
+        try:
+            # Refresh Filter Items if empty (except 'All')
+            if self.history_profile_filter.count() <= 1:
+                current_data = self.history_profile_filter.currentData()
+                self.history_profile_filter.blockSignals(True)
+                self.history_profile_filter.clear()
+                self.history_profile_filter.addItem("All / Tất cả", "all")
+                for i in range(1, self.profile_count + 1):
+                     name = self.profile_names.get(str(i), f"Profile {i}")
+                     self.history_profile_filter.addItem(f"[{i}] {name}", str(i))
+                
+                # Restore selection if valid
+                idx = self.history_profile_filter.findData(current_data)
+                if idx >= 0: self.history_profile_filter.setCurrentIndex(idx)
+                self.history_profile_filter.blockSignals(False)
+
+            self.hist_table.setRowCount(0)
+            target_profile = self.history_profile_filter.currentData()
+            
+            if os.path.exists("history.json"):
+                with open("history.json", "r", encoding='utf-8') as f:
+                    data = json.load(f)
+                    
+                    rows = []
+                    for pid, posts in data.items():
+                        # Filter by profile check
+                        if target_profile != "all" and pid != target_profile:
+                            continue
+                            
+                        # Get profile name for display? Or just ID. ID is fine.
+                        
+                        for post_id, val in posts.items():
+                            timestamp = ""
+                            link = ""
+                            
+                            if isinstance(val, dict):
+                                timestamp = val.get("timestamp", "")
+                                link = val.get("link", "")
+                            else:
+                                timestamp = str(val) # Legacy support
+                            
+                            rows.append((pid, post_id, link, timestamp))
+                    
+                    # Sort by timestamp desc (index 3)
+                    rows.sort(key=lambda x: x[3], reverse=True)
+                    
+                    self.hist_table.setRowCount(len(rows))
+                    for i, (pid, post_id, link, ts) in enumerate(rows):
+                        self.hist_table.setItem(i, 0, QTableWidgetItem(pid))
+                        self.hist_table.setItem(i, 1, QTableWidgetItem(post_id))
+                        self.hist_table.setItem(i, 2, QTableWidgetItem(link))
+                        self.hist_table.setItem(i, 3, QTableWidgetItem(ts))
+        except Exception as e:
+            self.log(f"Error loading history: {e}")
+
+    def clear_history_data(self):
+        reply = QMessageBox.question(
+            self, 
+            "Confirm Clear", 
+            "Are you sure you want to delete ALL history logs? / Bạn có chắc muốn xóa tất cả lịch sử?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No
+        )
+        if reply == QMessageBox.Yes:
+            try:
+                if os.path.exists("history.json"):
+                    os.remove("history.json")
+                self.load_history_ui()
+                self.log("History cleared.")
+            except Exception as e:
+                self.log(f"Error clearing history: {e}")
+
+    def check_history_update(self):
+        try:
+            if not os.path.exists("history.json"):
+                return
+            
+            mtime = os.path.getmtime("history.json")
+            if mtime != self.last_history_mtime:
+                self.last_history_mtime = mtime
+                # Only reload if the tab is visible to avoid lag
+                if self.tabs.currentWidget() == self.history_tab:
+                    self.load_history_ui()
+        except:
+            pass
+
+    def on_history_cell_double_clicked(self, row, column):
+        try:
+            # Get link from column 2
+            link_item = self.hist_table.item(row, 2)
+            if link_item:
+                link = link_item.text()
+                if link.startswith("http"):
+                    import webbrowser
+                    webbrowser.open(link)
+        except Exception as e:
+            self.log(f"Error opening link: {e}")
+
     def save_api_key(self):
         key = self.api_key_input.text()
         if key: # In real app, save to file
@@ -693,19 +894,34 @@ class MainWindow(QMainWindow):
         group_list = [g.strip() for g in raw_groups if g.strip()]
 
         # Get Fallback Comments
-        raw_comments = self.comment_input.toPlainText().split('\n')
+        profile_comments_raw = self.profile_comments_data.get(str(profile_id), "").strip()
+        if profile_comments_raw:
+            raw_comments = profile_comments_raw.split('\n')
+        else:
+            raw_comments = self.comment_list_data.split('\n')
         comment_list = [c.strip() for c in raw_comments if c.strip()]
 
         # Get Filtering Keywords
-        raw_keywords = self.keyword_input.toPlainText().split('\n')
+        profile_keywords_raw = self.profile_keywords_data.get(str(profile_id), "").strip()
+        if profile_keywords_raw:
+            raw_keywords = profile_keywords_raw.split('\n')
+        else:
+            raw_keywords = self.keyword_list_data.split('\n')
         keyword_list = [k.strip().lower() for k in raw_keywords if k.strip()]
         
         # New Settings
         daily_limit = self.daily_limit_spin.value()
         comment_limit = self.comment_limit_spin.value()
         delay_range = [self.delay_min_spin.value(), self.delay_max_spin.value()]
-        analyze_prompt = self.analyze_prompt_input.toPlainText()
-        reply_prompt = self.reply_prompt_input.toPlainText()
+        
+        # AI Prompts
+        analyze_prompt = self.profile_analyze_prompts_data.get(str(profile_id), "").strip()
+        if not analyze_prompt:
+            analyze_prompt = self.analyze_prompt_data
+            
+        reply_prompt = self.profile_reply_prompts_data.get(str(profile_id), "").strip()
+        if not reply_prompt:
+            reply_prompt = self.reply_prompt_data
 
         worker = AutomationWorker(
             profile_id, api_key, 
@@ -883,6 +1099,7 @@ class MainWindow(QMainWindow):
                 "profile_selector": "Select Profile:",
                 "global_opt": "Global / All Profiles",
                 # Comments Tab
+                "comment_profile_label": "Select Profile:",
                 "keyword_label": "Filtering Keywords (post MUST contain one of these to comment, empty = all):",
                 "fallback_label": "Fallback Comments (one per line, used if AI ignores):",
                 # Comments Tab - Prompts
@@ -915,6 +1132,8 @@ class MainWindow(QMainWindow):
                 "schedule_daily": "Repeat Daily",
                 # Help Tab
                 "help_tab": "Help",
+                "history_tab": "History",
+                "filter_profile": "Filter Profile:",
             },
             "Vietnamese": {
                 # Buttons
@@ -943,6 +1162,7 @@ class MainWindow(QMainWindow):
                 "profile_selector": "Chọn Profile:",
                 "global_opt": "Chung / Tất cả Profile",
                 # Comments Tab
+                "comment_profile_label": "Chọn Profile:",
                 "keyword_label": "Từ khóa lọc (bài viết PHẢI chứa từ này, để trống = tất cả):",
                 "fallback_label": "Bình luận dự phòng (mỗi dòng 1 câu, dùng khi AI bỏ qua):",
                 # Comments Tab - Prompts
@@ -975,6 +1195,8 @@ class MainWindow(QMainWindow):
                 "schedule_daily": "Lặp Lại Hàng Ngày",
                 # Help Tab
                 "help_tab": "Hướng Dẫn",
+                "history_tab": "Lịch Sử",
+                "filter_profile": "Lọc theo Profile:",
             }
         }
         
@@ -994,7 +1216,15 @@ class MainWindow(QMainWindow):
         self.tabs.setTabText(1, t["groups"])
         self.tabs.setTabText(2, t["comments"])
         self.tabs.setTabText(3, t["settings"])
-        self.tabs.setTabText(4, t["help_tab"])
+        self.tabs.setTabText(4, t["history_tab"])
+        self.tabs.setTabText(5, t["help_tab"])
+        
+        if hasattr(self, 'history_filter_label'):
+             self.history_filter_label.setText(t["filter_profile"])
+             
+        # Initialize History UI if needed (force populate filter)
+        if hasattr(self, 'load_history_ui'):
+             self.load_history_ui()
         
         # Update help text
         self.update_help_text()
@@ -1012,6 +1242,10 @@ class MainWindow(QMainWindow):
         self.group_profile_selector.setItemText(0, t["global_opt"])
 
         # Labels - Comments
+        self.comment_profile_label.setText(t["comment_profile_label"])
+        # Update comment profile selector global item
+        self.comment_profile_selector.setItemText(0, t["global_opt"])
+        
         self.keyword_label.setText(t["keyword_label"])
         self.fallback_label.setText(t["fallback_label"])
         self.analyze_prompt_label.setText(t["analyze_prompt"])

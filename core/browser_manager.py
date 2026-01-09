@@ -9,9 +9,12 @@ import random
 
 import math
 
+from .proxy_bridge import ProxyBridge
+
 class BrowserManager:
     def __init__(self):
         self.drivers = {}
+        self.proxies = {} # map profile_id -> ProxyBridge instance
         # Adjust profile path to be relative to the running script (root) or absolute
         self.base_profile_dir = os.path.join(os.getcwd(), 'profiles')
         if not os.path.exists(self.base_profile_dir):
@@ -30,10 +33,23 @@ class BrowserManager:
         options.add_argument(f"user-data-dir={profile_path}")
         options.add_argument("--disable-infobars")
         options.add_argument("--disable-notifications")
-        # options.add_argument("--start-maximized") # Handle size manually
         
+        # Proxy Setup
         if proxy:
-            options.add_argument(f'--proxy-server={proxy}')
+            parts = proxy.split(':')
+            if len(parts) == 4:
+                # Auth proxy: host:port:user:pass -> Use Local Bridge
+                print(f"[{profile_id}] Starting Proxy Bridge for {parts[0]}...")
+                bridge = ProxyBridge(proxy)
+                if bridge.start():
+                    self.proxies[profile_id] = bridge
+                    local_proxy = f"127.0.0.1:{bridge.port}"
+                    options.add_argument(f'--proxy-server={local_proxy}')
+                else:
+                    return False, "Failed to start local proxy bridge"
+            else:
+                # Normal proxy: host:port (no auth)
+                options.add_argument(f'--proxy-server={proxy}')
 
         if window_args:
              scale = window_args.get('scale', 1.0)
@@ -83,6 +99,10 @@ class BrowserManager:
             driver.get("https://www.facebook.com")
             return True, "Browser Started"
         except Exception as e:
+            # Cleanup proxy if browser failed
+            if profile_id in self.proxies:
+                self.proxies[profile_id].stop()
+                del self.proxies[profile_id]
             return False, str(e)
 
     def inject_cookies(self, driver, cookie_str):
@@ -149,6 +169,14 @@ class BrowserManager:
             except:
                 pass
             del self.drivers[profile_id]
+        
+        # Stop Proxy Bridge if exists
+        if profile_id in self.proxies:
+            try:
+                self.proxies[profile_id].stop()
+            except:
+                pass
+            del self.proxies[profile_id]
 
     def navigate_to_group(self, profile_id, group_url):
         driver = self.drivers.get(profile_id)
@@ -266,13 +294,13 @@ class BrowserManager:
                 
                 # Brief pause after full scroll
                 time.sleep(random.uniform(0.5, 1.0))
+            return True
         except:
-            pass
+            return False
 
     def get_visible_posts(self, profile_id):
         """
-        Scrapes visible posts. Returns a list of dicts: {'text': str, 'element': WebElement}
-        Note: Selectors are fragile and need update if FB changes.
+        Scrapes visible posts. Returns a list of dicts: {'text': str, 'element': WebElement, 'id': str}
         """
         driver = self.drivers.get(profile_id)
         if not driver:
@@ -283,15 +311,42 @@ class BrowserManager:
             # User-provided XPath for post containers
             post_containers = driver.find_elements(By.XPATH, "//div[@role='article' or @role='feed']//div[@class='x1n2onr6 x1ja2u2z']")
             
+            import re
+            
             for container in post_containers:
                 try:
-                    # Skip if already commented by bot
+                    # Skip if already commented by bot (DOM check)
                     if container.get_attribute('data-bot-commented') == 'true':
                         continue
                     
                     text_content = container.text
                     if len(text_content) > 50: # Filter short/empty ones
-                        posts_data.append({'text': text_content, 'element': container})
+                        
+                        # Extract Post ID
+                        post_id = None
+                        try:
+                            # User-suggested XPath logic: find the timestamp/link that contains 'posts' or similar
+                            # We search for ANY link that looks like a permalink within this container
+                            # Prioritize user's 'posts' keyword
+                            links = container.find_elements(By.XPATH, ".//a[contains(@href, '/posts/') or contains(@href, '/permalink/') or contains(@href, '/videos/') or contains(@href, 'fbid=')]")
+                            
+                            valid_link = None
+                            for link in links:
+                                href = link.get_attribute('href')
+                                if href and ('facebook.com' in href or 'fb.com' in href):
+                                    valid_link = href
+                                    break
+                            
+                            if valid_link:
+                                # Regex to extract ID
+                                # Matches: /posts/12345, /permalink/12345, fbid=12345
+                                match = re.search(r'(?:posts/|permalink/|fbid=|videos/)(\d+)', valid_link)
+                                if match:
+                                    post_id = match.group(1)
+                        except Exception as e:
+                            print(f"ID extraction error: {e}")
+
+                        posts_data.append({'text': text_content, 'element': container, 'id': post_id, 'link': valid_link})
                 except:
                     continue
         except Exception as e:
@@ -309,11 +364,11 @@ class BrowserManager:
             driver.execute_script("arguments[0].scrollIntoView({block: 'center', inline: 'nearest'});", post_element)
             time.sleep(2)
             
-            # 2. Find the input area. User provided XPath: //div[@data-lexical-editor="true"]
-            # We search relative to the post_element.
+            # 2. Find the input area.
+            # We search relative to the post_element first, then check global dialogs.
             from selenium.webdriver.common.action_chains import ActionChains
             
-            # Multiple XPath strategies for finding editor
+            # XPaths for inline editors
             editor_xpaths = [
                 ".//div[@role='textbox']",
                 ".//div[@data-lexical-editor='true']",
@@ -328,11 +383,11 @@ class BrowserManager:
             
             if not editors:
                 # Try clicking Comment button
-
                 btn_xpaths = [
                     ".//div[@aria-label='Comment']",
                     ".//span[text()='Comment']",
                     ".//span[contains(text(), 'Bình luận')]",
+                     ".//div[@aria-label='Bình luận']",
                 ]
                 
                 clicked = False
@@ -352,11 +407,26 @@ class BrowserManager:
                     except:
                         continue
                 
-                # Search again after click
+                # Search again after click - INLINE
                 for xpath in editor_xpaths:
                     editors = post_element.find_elements(By.XPATH, xpath)
                     if editors:
                         break
+                
+                # If still not found, search GLOBAL DIALOG
+                if not editors:
+                    dialog_xpaths = [
+                        "//div[@role='dialog']//div[@role='textbox']",
+                        "//div[@role='dialog']//div[@data-lexical-editor='true']",
+                        "//div[@role='dialog']//div[@contenteditable='true']"
+                    ]
+                    for d_xpath in dialog_xpaths:
+                        editors = driver.find_elements(By.XPATH, d_xpath)
+                        if editors:
+                            # Filter for visible ones
+                            editors = [e for e in editors if e.is_displayed()]
+                        if editors:
+                            break
 
             if editors:
                 editor = editors[0]
@@ -380,60 +450,27 @@ class BrowserManager:
                     editor.send_keys(comment_text)
                     time.sleep(1)
                 except Exception as e:
-
                     # Try ActionChains as fallback
                     try:
                         actions = ActionChains(driver)
                         actions.send_keys(comment_text).perform()
                     except Exception as e2:
-
                         return False
                 
                 try:
                     editor.send_keys(Keys.ENTER)
                     time.sleep(1)
                 except Exception as e:
-
                     try:
                         actions = ActionChains(driver)
                         actions.send_keys(Keys.ENTER).perform()
                     except Exception as e2:
-
                         return False
                 
-
                 time.sleep(random.uniform(2, 4))
                 return True
             else:
                 print(f"[{profile_id}] Could not find comment editor.")
-                
-                # DEBUG: Print post structure to help find correct XPath
-                print(f"[{profile_id}] DEBUG: Post element HTML (first 1000 chars):")
-                try:
-                    post_html = post_element.get_attribute('outerHTML')
-                    print(post_html[:1000])
-                    
-                    # Try to find ALL divs with common comment-related attributes
-                    print(f"\n[{profile_id}] DEBUG: Looking for potential comment elements...")
-                    potential_editors = post_element.find_elements(By.XPATH, ".//div[@contenteditable]")
-                    print(f"  - contenteditable divs: {len(potential_editors)}")
-                    
-                    potential_textboxes = post_element.find_elements(By.XPATH, ".//div[@role]")
-                    print(f"  - divs with role attribute: {len(potential_textboxes)}")
-                    for tb in potential_textboxes[:3]:  # Print first 3
-                        role = tb.get_attribute('role')
-                        aria_label = tb.get_attribute('aria-label')
-                        print(f"    -> role='{role}', aria-label='{aria_label}'")
-                    
-                    potential_buttons = post_element.find_elements(By.XPATH, ".//div[@aria-label] | .//span")
-                    print(f"  - divs/spans with aria-label or spans: {len(potential_buttons)}")
-                    for btn in potential_buttons[:5]:  # Print first 5
-                        aria = btn.get_attribute('aria-label')
-                        text = btn.text[:30] if btn.text else ""
-                        print(f"    -> aria='{aria}', text='{text}'")
-                except Exception as debug_err:
-                    print(f"[{profile_id}] Debug error: {debug_err}")
-                
                 return False
 
         except Exception as e:
