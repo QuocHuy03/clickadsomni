@@ -53,5 +53,12 @@
   "reply_keywords": "ib\nib em",
   "reply_responses": "đã ib bạn\nhello",
   "reply_limit": 5,
-  "profile_reply_settings": {}
+  "profile_reply_settings": {
+    "1": {
+      "enabled": true,
+      "keywords": "ib",
+      "responses": "check inbox mình nhé bạn",
+      "limit": 5
+    }
+  }
 }

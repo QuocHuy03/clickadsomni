@@ -655,13 +655,7 @@ class MainWindow(QMainWindow):
         self.update_schedule_status()
         self.log("Settings saved.")
 
-    def save_reply_settings(self):
-        self.save_data()
-        self.log("Reply Comment settings saved.")
 
-    # Alias for compatibility
-    def save_profiles(self):
-        self.save_data()
 
     def init_table_data(self):
         self.table.setRowCount(self.profile_count)
