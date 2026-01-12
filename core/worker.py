@@ -237,9 +237,8 @@ class AutomationWorker(QThread):
         self.status_signal.emit("Scrolling to collect posts...")
         self.update_action("Scanning Feed...")
         
-        # User wants ~10-15 posts
-        target_count = min(15, group_quota + 5) # Collect slightly more than needed, capped at 15-20 usually
-        if target_count < 10: target_count = 10
+        # Use posts_count from settings
+        target_count = self.posts_count
         
         posts = self.browser_manager.collect_posts_batch(self.profile_id, min_count=target_count)
         self.log_signal.emit(f"[{self.profile_id}] Collected {len(posts)} posts for processing.")

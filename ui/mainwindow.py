@@ -141,6 +141,13 @@ class MainWindow(QMainWindow):
         self.daily_limit_spin.setRange(1, 1000)
         self.daily_limit_spin.setValue(self.daily_limit_data)
         limit_layout.addWidget(self.daily_limit_spin)
+
+        self.posts_count_label = QLabel("Posts to Collect:")
+        limit_layout.addWidget(self.posts_count_label)
+        self.posts_count_spin = QSpinBox()
+        self.posts_count_spin.setRange(5, 100)
+        self.posts_count_spin.setValue(self.posts_count_data)
+        limit_layout.addWidget(self.posts_count_spin)
         behavior_layout.addLayout(limit_layout)
 
         delay_layout = QHBoxLayout()
@@ -876,6 +883,7 @@ class MainWindow(QMainWindow):
 
         # Settings
         daily_limit = self.daily_limit_spin.value()
+        posts_count = self.posts_count_spin.value()
         delay_range = [self.delay_min_spin.value(), self.delay_max_spin.value()]
         
         # Get Reply Settings
@@ -897,6 +905,7 @@ class MainWindow(QMainWindow):
             cookie=cookie if cookie else None,
             window_args={'width': width, 'height': height, 'scale': scale, 'total': self.profile_count, 'is_mobile': is_mobile},
             daily_limit=daily_limit,
+            posts_count=posts_count,
             delay_range=delay_range,
             reply_settings=reply_settings
         )
@@ -1063,6 +1072,7 @@ class MainWindow(QMainWindow):
                 # Settings - Behavior
                 "behavior_group": "Behavior Settings",
                 "daily_limit": "Daily Reply Limit:",
+                "posts_count": "Posts to Collect:",
                 "delay_min": "Delay Min (s):",
                 "delay_max": "Delay Max (s):",
                 # Settings - Window
@@ -1119,6 +1129,7 @@ class MainWindow(QMainWindow):
                 # Settings - Behavior
                 "behavior_group": "Cài Đặt Hành Vi",
                 "daily_limit": "Giới hạn trả lời ngày:",
+                "posts_count": "Số bài viết cần thu thập:",
                 "delay_min": "Chờ tối thiểu (s):",
                 "delay_max": "Chờ tối đa (s):",
                 # Settings - Window
@@ -1201,6 +1212,7 @@ class MainWindow(QMainWindow):
         # Settings
         self.behavior_group.setTitle(t["behavior_group"])
         self.daily_limit_label.setText(t["daily_limit"])
+        self.posts_count_label.setText(t["posts_count"])
         self.delay_min_label.setText(t["delay_min"])
         self.delay_max_label.setText(t["delay_max"])
         
