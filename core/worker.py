@@ -5,7 +5,6 @@ import os
 import random
 import datetime
 from .browser_manager import BrowserManager
-from .gemini_bot import GeminiBot
 import json
 from threading import Lock
 
@@ -17,31 +16,25 @@ class AutomationWorker(QThread):
     status_signal = pyqtSignal(str)
     action_signal = pyqtSignal(str) # New signal for "Last Action" column
 
-    def __init__(self, profile_id, api_key, group_list=None, fallback_comments=None, filtering_keywords=None, proxy=None, cookie=None, window_args=None, delay_range=None, comment_limit=1, analyze_prompt=None, reply_prompt=None, daily_limit=20, reply_settings=None):
+    def __init__(self, profile_id, api_key, group_list=None, proxy=None, cookie=None, window_args=None, delay_range=None, daily_limit=20, posts_count=15, reply_settings=None):
         super().__init__()
         self.profile_id = profile_id
         self.api_key = api_key
         self.group_list = group_list if group_list else ["https://www.facebook.com/groups/feed/"]
-        self.fallback_comments = fallback_comments if fallback_comments else []
-        self.filtering_keywords = filtering_keywords if filtering_keywords else []
         self.proxy = proxy
         self.cookie = cookie
         self.window_args = window_args
         self.delay_range = delay_range if delay_range else [30, 60]
-        self.comment_limit = comment_limit # Comments per post
-        self.daily_limit = daily_limit # Total comments for this session
-        self.analyze_prompt = analyze_prompt
-        self.reply_prompt = reply_prompt
+        self.daily_limit = daily_limit # Total replies for this session
+        self.posts_count = posts_count # Number of posts to collect
         self.reply_settings = reply_settings if reply_settings else {"enabled": False}
         
         # Performance/Limit tracking
-        self.total_comments_made = 0
+        self.total_replies_made = 0
         self.limit_per_group = max(1, daily_limit // len(self.group_list)) if self.group_list else daily_limit
 
         self.is_running = True
         self.browser_manager = BrowserManager()
-        self.gemini_bot = GeminiBot(api_key)
-        self.processed_posts = set()
         
         # History Setup
         self.history_file = os.path.join(os.getcwd(), 'history.json')
@@ -182,12 +175,12 @@ class AutomationWorker(QThread):
             remaining_groups = len(self.group_list)
             for group_url in self.group_list:
                 if not self.is_running: break
-                if self.total_comments_made >= self.daily_limit:
+                if self.total_replies_made >= self.daily_limit:
                     self.log_signal.emit(f"[{self.profile_id}] Daily limit reached ({self.daily_limit}). Stopping.")
                     break
                 
                 # Optimized distribution: remaining quota divided by remaining groups
-                current_group_limit = (self.daily_limit - self.total_comments_made + remaining_groups - 1) // remaining_groups
+                current_group_limit = (self.daily_limit - self.total_replies_made + remaining_groups - 1) // remaining_groups
                 self.log_signal.emit(f"[{self.profile_id}] Processing Group: {group_url} (Quota: {current_group_limit})")
                 
                 self.status_signal.emit("Navigating...")
@@ -235,179 +228,74 @@ class AutomationWorker(QThread):
             if self.is_running: # If not stopped by exception
                 self.status_signal.emit("Stopped")
                 self.update_action("Stopped")
-                self.log_signal.emit(f"Worker {self.profile_id} finished. Total comments: {self.total_comments_made}")
+                self.log_signal.emit(f"Worker {self.profile_id} finished. Total replies: {self.total_replies_made}")
             else:
                  self.log_signal.emit(f"Worker {self.profile_id} stopped.")
 
     def interact_with_feed(self, group_quota):
-        no_activity_count = 0
-        # Process a limited number of scrolls/posts per group to avoid getting stuck
-        max_loops_per_group = 10 
-        group_comments_made = 0
+        # 1. Collect Posts First
+        self.status_signal.emit("Scrolling to collect posts...")
+        self.update_action("Scanning Feed...")
         
-        loop_count = 0
-        while self.is_running and loop_count < max_loops_per_group:
-            if group_comments_made >= group_quota or self.total_comments_made >= self.daily_limit:
+        # User wants ~10-15 posts
+        target_count = min(15, group_quota + 5) # Collect slightly more than needed, capped at 15-20 usually
+        if target_count < 10: target_count = 10
+        
+        posts = self.browser_manager.collect_posts_batch(self.profile_id, min_count=target_count)
+        self.log_signal.emit(f"[{self.profile_id}] Collected {len(posts)} posts for processing.")
+        
+        if not posts:
+            self.log_signal.emit(f"[{self.profile_id}] No posts found.")
+            return
+
+        # 2. Scroll back to first post before processing
+        if posts:
+            self.log_signal.emit(f"[{self.profile_id}] Scrolling back to first post...")
+            self.status_signal.emit("Scrolling to first post...")
+            self.update_action("Returning to start...")
+            first_post = posts[0]['element']
+            self.browser_manager.scroll_to_first_post(self.profile_id, first_post)
+            self.interruptible_sleep(2)  # Wait a bit after scrolling
+
+        # 3. Process Sequentially
+        group_comments_made = 0
+        action_taken = False
+        
+        for i, post in enumerate(posts):
+            if not self.is_running: break
+            if group_comments_made >= group_quota or self.total_replies_made >= self.daily_limit:
                 break
-                
-            loop_count += 1
-            try:
-                self.status_signal.emit("Scrolling...")
-                if not self.browser_manager.scroll_feed(self.profile_id, scrolls=1):
-                    break
-                
-                self.status_signal.emit("Analyzing...")
-                self.update_action("Reading Posts")
-                posts = self.browser_manager.get_visible_posts(self.profile_id)
-                
-                self.log_signal.emit(f"[{self.profile_id}] Found {len(posts)} posts")
-                
-                # Refresh history cache to ensure we respect manual edits or other updates
-                self.history_data = self.load_history()
-                
-                action_taken = False
+            
+            # Refresh history cache
+            self.history_data = self.load_history()
 
-                if self.reply_settings.get("enabled", False):
-                    # --- REPLY COMMENT MODE ---
-                    self.log_signal.emit(f"[{self.profile_id}] Mode: Reply to Comments")
-                    for post in posts:
-                        if not self.is_running: break
-                        if group_comments_made >= group_quota or self.total_comments_made >= self.daily_limit:
-                            break
-                        
-                        # Use browser_manager to handle the complex UI interaction
-                        # Load previous replied users to avoid duplicates
-                        previous_users = self.get_replied_users()
-                        
-                        replied_count, new_users = self.browser_manager.process_reply_comments(
-                            self.profile_id, 
-                            post['element'], 
-                            self.reply_settings,
-                            previously_replied_users=previous_users
-                        )
-                        
-                        # Save new users to history
-                        if new_users:
-                            self.save_replied_users(new_users)
-                        
-                        if replied_count > 0:
-                            self.total_comments_made += replied_count
-                            group_comments_made += replied_count
-                            self.update_action(f"Replied: {self.total_comments_made}/{self.daily_limit}")
-                            action_taken = True
-                            
-                            self.status_signal.emit("Waiting...")
-                            wait_time = random.uniform(self.delay_range[0], self.delay_range[1])
-                            self.interruptible_sleep(wait_time)
-                else:
-                    # --- STANDARD COMMENT POST MODE ---
-                    for post in posts:
-                        if not self.is_running: break
-                        if group_comments_made >= group_quota or self.total_comments_made >= self.daily_limit:
-                            break
-                        
-                        text = post['text']
-                        # New: Check history based on ID if available
-                        post_id = post.get('id')
-                        if post_id:
-                            if str(self.profile_id) in self.history_data:
-                                if post_id in self.history_data[str(self.profile_id)]:
-                                    self.log_signal.emit(f"[{self.profile_id}] Skipped (Already Commented): {post_id}")
-                                    continue
-                        
-                        # Fallback hash check for session-based dupe prevention
-                        post_hash = hash(text)
-                        if post_hash in self.processed_posts:
-                            continue
-                        self.processed_posts.add(post_hash)
-
-                        # FILTERING
-                        if self.filtering_keywords:
-                             if not any(k in text.lower() for k in self.filtering_keywords):
-                                 self.log_signal.emit(f"[{self.profile_id}] Skipped: No Keyword")
-                                 continue
-
-                        self.log_signal.emit(f"[{self.profile_id}] Analyzing post (len={len(text)})...")
-
-                        # Analyze
-                        analysis = self.gemini_bot.analyze_content(text, custom_prompt=self.analyze_prompt)
-                        reply = None
-                        
-                        if analysis:
-                            self.log_signal.emit(f"[{self.profile_id}] Target Found: {analysis}")
-                            self.update_action(f"Generating Reply...")
-                            reply = self.gemini_bot.generate_reply(analysis, text, custom_prompt=self.reply_prompt)
-                        elif self.fallback_comments:
-                             # Fallback Logic
-                             self.log_signal.emit(f"[{self.profile_id}] AI ignored. Using fallback.")
-                             reply = random.choice(self.fallback_comments)
-                        
-                        if reply:
-                            for comment_idx in range(self.comment_limit):
-                                if not self.is_running: break
-                                if self.total_comments_made >= self.daily_limit:
-                                    break
-                                
-                                self.status_signal.emit(f"Commenting {comment_idx + 1}/{self.comment_limit}...")
-                                self.log_signal.emit(f"[{self.profile_id}] Replying: {reply}")
-                                
-                                if self.browser_manager.comment_on_post(self.profile_id, post['element'], reply):
-                                    self.log_signal.emit(f"[{self.profile_id}] Commented Successfully.")
-                                    self.total_comments_made += 1
-                                    group_comments_made += 1
-                                    self.update_action(f"Comments: {self.total_comments_made}/{self.daily_limit}")
-                                    action_taken = True
-                                    
-                                    # Mark this post element as commented to prevent re-commenting
-                                    try:
-                                        driver = self.browser_manager.drivers.get(self.profile_id)
-                                        if driver:
-                                            driver.execute_script("arguments[0].setAttribute('data-bot-commented', 'true');", post['element'])
-                                    except:
-                                        pass
-                                    
-                                    # SAVE TO HISTORY
-                                    if post_id:
-                                        self.save_history_entry(post_id, post.get('link', ''))
-                                    
-                                    # Wait before next comment or next post
-                                    self.status_signal.emit("Waiting...")
-                                    wait_time = random.uniform(self.delay_range[0], self.delay_range[1])
-                                    self.update_action(f"Resting {int(wait_time)}s")
-                                    self.interruptible_sleep(wait_time)
-                                    
-                                    # If we need more than 1 reply, generate a new one if it's AI? 
-                                    if self.comment_limit > 1 and comment_idx < self.comment_limit - 1:
-                                        if analysis:
-                                            reply = self.gemini_bot.generate_reply(analysis, text, custom_prompt=self.reply_prompt)
-                                        elif self.fallback_comments:
-                                            reply = random.choice(self.fallback_comments)
-                                else:
-                                    self.update_action("Failed to comment")
-                                    break # Stop trying on this post if one fails
-                        else:
-                            # No analysis and no fallback (or empty fallback list)
-                            self.interruptible_sleep(random.uniform(2, 5)) 
-                            pass
+            # --- REPLY COMMENT MODE ONLY ---
+            self.log_signal.emit(f"[{self.profile_id}] Processing Post {i+1}/{len(posts)} (Reply Mode)")
+            
+            previous_users = self.get_replied_users()
+            
+            replied_count, new_users = self.browser_manager.process_reply_comments(
+                self.profile_id, 
+                post['element'], 
+                self.reply_settings,
+                previously_replied_users=previous_users
+            )
+            
+            if new_users:
+                self.save_replied_users(new_users)
+            
+            if replied_count > 0:
+                self.total_replies_made += replied_count
+                group_comments_made += replied_count
+                self.update_action(f"Replied: {self.total_replies_made}/{self.daily_limit}")
+                action_taken = True
                 
-                if not action_taken:
-                    no_activity_count += 1
-                    self.interruptible_sleep(random.uniform(5, 10))
-                else:
-                    no_activity_count = 0
-                
-                # Random delay between loops
-                self.interruptible_sleep(random.uniform(10, 20))
-
-                if no_activity_count > 3: # Move to next group earlier if nothing found
-                    self.log_signal.emit(f"[{self.profile_id}] No targets found. Moving on.")
-                    break
-            except (InvalidSessionIdException, NoSuchWindowException, WebDriverException) as e:
-                # Re-raise to be caught in run()
-                raise e
-            except Exception as e:
-                self.log_signal.emit(f"Worker Error: {e}")
-                self.interruptible_sleep(5)
+                self.status_signal.emit("Waiting...")
+                wait_time = random.uniform(self.delay_range[0], self.delay_range[1])
+                self.interruptible_sleep(wait_time)
+        
+        if not action_taken:
+            self.log_signal.emit(f"[{self.profile_id}] detailed scan finished with no actions in this batch.")
 
     def stop(self):
         self.is_running = False
