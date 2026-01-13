@@ -507,9 +507,9 @@ class BrowserManager:
                 print(f"[{profile_id}] Error clicking expand: {e}")
                 return 0, []
             
-            # Wait 3 seconds after clicking before scanning comments
-            print(f"[{profile_id}] Waiting 3 seconds after clicking 'View more answers'...")
-            time.sleep(3)
+            # Wait longer after clicking before scanning comments
+            print(f"[{profile_id}] Waiting 5 seconds after clicking 'View more answers'...")
+            time.sleep(5)
             
             # 2. Modal interaction OR Inline comments
             modal_dialog = None
@@ -517,58 +517,103 @@ class BrowserManager:
             
             # Check if modal is present: //div[@role="dialog"]//div[@class='x1a2a7pz']
             try:
-                # Wait briefly for modal
-                WebDriverWait(driver, 5).until(EC.presence_of_element_located((By.XPATH, "//div[@role='dialog']//div[@class='x1a2a7pz']")))
-                modal_dialog = driver.find_element(By.XPATH, "//div[@role='dialog']//div[@class='x1a2a7pz']")
-                parent_container = modal_dialog
+                # Wait longer for modal to fully load
+                WebDriverWait(driver, 8).until(EC.presence_of_element_located((By.XPATH, "//div[@role='dialog']")))
+                modal_dialog = driver.find_element(By.XPATH, "//div[@role='dialog']")
+                # Try to find the main content container
+                try:
+                    parent_container = modal_dialog.find_element(By.XPATH, ".//div[@class='x1a2a7pz']")
+                except:
+                    parent_container = modal_dialog
                 print(f"[{profile_id}] Modal dialog found. Processing modal.")
             except:
                 print(f"[{profile_id}] Modal dialog not found (or timed out). Checking inline comments...")
                 parent_container = post_element
             
-            # 3. Scroll and Scan comments
-            time.sleep(1)
+            # 3. Scroll and Scan comments - wait for comments to load
+            time.sleep(2)
             
             if modal_dialog:
-                # Scroll down in modal
+                # Scroll down in modal to load more comments
                 print(f"[{profile_id}] Finding scrollable element in modal...")
                 try:
                     # User Identified Scroll Container: //div[@role="dialog"]//div[contains(@class, "xy5w88m")]
                     scroll_container = driver.find_element(By.XPATH, "//div[@role='dialog']//div[contains(@class, 'xy5w88m')]")
-                    driver.execute_script("arguments[0].scrollTop = arguments[0].scrollHeight", scroll_container)
-                    time.sleep(1)
+                    # Scroll multiple times to load comments
+                    for scroll_attempt in range(3):
+                        driver.execute_script("arguments[0].scrollTop = arguments[0].scrollHeight", scroll_container)
+                        time.sleep(1)
+                    time.sleep(2)
                     # Page down
                     try:
                         scroll_container.click()
                         from selenium.webdriver.common.action_chains import ActionChains
                         ActionChains(driver).send_keys(Keys.PAGE_DOWN).perform()
+                        time.sleep(1)
                     except: pass
-                    time.sleep(2)
                 except Exception as e:
                      # Fallback global scroll
                      try:
-                        ActionChains(driver).send_keys(Keys.PAGE_DOWN).perform()
+                        from selenium.webdriver.common.action_chains import ActionChains
+                        for _ in range(3):
+                            ActionChains(driver).send_keys(Keys.PAGE_DOWN).perform()
+                            time.sleep(0.5)
                      except: pass
             else:
-                 # Inline scroll? Usually just window scroll
-                 pass
+                 # Inline scroll
+                 try:
+                    from selenium.webdriver.common.action_chains import ActionChains
+                    for _ in range(2):
+                        ActionChains(driver).send_keys(Keys.PAGE_DOWN).perform()
+                        time.sleep(0.5)
+                 except: pass
             
-            # Use contains() as requested to match classes flexibly
-            # Try broader search for comments if inline
-            # Common comment container class often contains 'x1y1aw1k' or aria-label="Comment"
-            # 1. Try generic ARIA label approach
-            comment_items = parent_container.find_elements(By.XPATH, ".//div[contains(@aria-label, 'Comment') or contains(@aria-label, 'Bình luận') or contains(@aria-label, 'bình luận')]")
+            # Wait a bit more for comments to render
+            time.sleep(2)
             
-            # 2. Try identifying by structure (User image + text block)
-            if not comment_items:
-                 # Look for blocks that have a user link and a text dir=auto
-                 comment_items = parent_container.find_elements(By.XPATH, ".//div[@role='article']")
-
-            if not comment_items and not modal_dialog:
-                 # Last resort: generic huge containers
-                 comment_items = parent_container.find_elements(By.XPATH, ".//div[@class='x1n2onr6']")
+            # Try multiple strategies to find comments
+            comment_items = []
+            search_strategies = [
+                # Strategy 1: ARIA label
+                (".//div[contains(@aria-label, 'Comment') or contains(@aria-label, 'Bình luận') or contains(@aria-label, 'bình luận')]", "ARIA label"),
+                # Strategy 2: Role article
+                (".//div[@role='article']", "Role article"),
+                # Strategy 3: Comments with user links and text
+                (".//div[.//a[contains(@href, '/user/')] and .//div[@dir='auto']]", "User link + text"),
+                # Strategy 4: Comments with Reply button
+                (".//div[.//div[text()='Reply' or text()='Trả lời']]", "Has Reply button"),
+                # Strategy 5: Generic comment structure with span lang
+                (".//div[.//span[starts-with(@lang,'vi') or starts-with(@lang,'en')]]", "Has lang span"),
+                # Strategy 6: Comments in ul/li structure
+                (".//ul[.//li]//div[.//div[@dir='auto']]", "UL/LI structure"),
+                # Strategy 7: Any div with dir=auto inside modal/article
+                (".//div[@dir='auto']/ancestor::div[1]", "Dir auto ancestor"),
+            ]
             
-            print(f"[{profile_id}] Found {len(comment_items)} comment items.")
+            for xpath, strategy_name in search_strategies:
+                try:
+                    found = parent_container.find_elements(By.XPATH, xpath)
+                    if found:
+                        comment_items = found
+                        print(f"[{profile_id}] Found {len(comment_items)} comments using strategy: {strategy_name}")
+                        break
+                except Exception as e:
+                    continue
+            
+            # If still no comments, try searching in the entire modal/dialog
+            if not comment_items and modal_dialog:
+                print(f"[{profile_id}] Trying broader search in entire modal...")
+                try:
+                    # Search in entire dialog
+                    comment_items = driver.find_elements(By.XPATH, "//div[@role='dialog']//div[@role='article']")
+                    if not comment_items:
+                        comment_items = driver.find_elements(By.XPATH, "//div[@role='dialog']//div[.//div[@dir='auto']]")
+                    if comment_items:
+                        print(f"[{profile_id}] Found {len(comment_items)} comments using broader modal search")
+                except:
+                    pass
+            
+            print(f"[{profile_id}] Final result: Found {len(comment_items)} comment items.")
             
             # If no comments found, close modal and skip
             if len(comment_items) == 0:
@@ -600,16 +645,36 @@ class BrowserManager:
                 try:
                     # Re-find comment items to avoid stale element reference
                     try:
+                        # Re-find using the same strategies
+                        current_items = []
                         if modal_dialog:
-                            # Re-find modal and comment items
-                            modal_dialog = driver.find_element(By.XPATH, "//div[@role='dialog']//div[@class='x1a2a7pz']")
-                            current_items = modal_dialog.find_elements(By.XPATH, ".//div[contains(@aria-label, 'Comment') or contains(@aria-label, 'Bình luận') or contains(@aria-label, 'bình luận')]")
-                            if not current_items:
-                                current_items = modal_dialog.find_elements(By.XPATH, ".//div[@role='article']")
+                            try:
+                                modal_dialog = driver.find_element(By.XPATH, "//div[@role='dialog']")
+                                try:
+                                    container = modal_dialog.find_element(By.XPATH, ".//div[@class='x1a2a7pz']")
+                                except:
+                                    container = modal_dialog
+                            except:
+                                container = parent_container
                         else:
-                            current_items = parent_container.find_elements(By.XPATH, ".//div[contains(@aria-label, 'Comment') or contains(@aria-label, 'Bình luận') or contains(@aria-label, 'bình luận')]")
-                            if not current_items:
-                                current_items = parent_container.find_elements(By.XPATH, ".//div[@role='article']")
+                            container = parent_container
+                        
+                        # Try the same strategies
+                        for xpath, _ in search_strategies[:3]:  # Use first 3 strategies for speed
+                            try:
+                                found = container.find_elements(By.XPATH, xpath)
+                                if found:
+                                    current_items = found
+                                    break
+                            except:
+                                continue
+                        
+                        if not current_items and modal_dialog:
+                            # Fallback to broader search
+                            try:
+                                current_items = driver.find_elements(By.XPATH, "//div[@role='dialog']//div[@role='article']")
+                            except:
+                                pass
                         
                         if i >= len(current_items):
                             break
@@ -633,13 +698,20 @@ class BrowserManager:
                              continue
 
                         comment_text = text_elements[0].text.lower()
+                        print(f"[{profile_id}] Checking comment text: {comment_text[:100]}...")  # Log first 100 chars
                     except Exception as e:
                         print(f"[{profile_id}] Error getting comment text: {e}")
                         continue
                     
-                    # Check Keywords
-                    if any(k in comment_text for k in keywords):
-                        print(f"[{profile_id}] Found keyword match!")
+                    # Check Keywords - nếu text có keyword thì reply luôn
+                    matched_keyword = None
+                    for k in keywords:
+                        if k in comment_text:
+                            matched_keyword = k
+                            break
+                    
+                    if matched_keyword:
+                        print(f"[{profile_id}] ✓ Found keyword '{matched_keyword}' in comment! Text: {comment_text[:100]}...")
                         
                         # --- USER DEDUPLICATION ---
                         # Attempt to find user ID link
