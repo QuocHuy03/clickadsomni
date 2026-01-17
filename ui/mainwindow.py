@@ -307,11 +307,11 @@ class MainWindow(QMainWindow):
         # History Table
         self.hist_table = QTableWidget()
         self.hist_table.setColumnCount(4)
-        self.hist_table.setHorizontalHeaderLabels(["Profile ID", "Post ID", "Link Posts", "Timestamp / Thời gian"])
+        self.hist_table.setHorizontalHeaderLabels(["Profile ID", "User ID", "Timestamp / Thời gian", "Comment Content / Nội dung bình luận"])
         self.hist_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.hist_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        self.hist_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
-        self.hist_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        self.hist_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        self.hist_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
         history_layout.addWidget(self.hist_table)
         
         self.tabs.addTab(self.history_tab, "History")
@@ -759,34 +759,36 @@ class MainWindow(QMainWindow):
                     data = json.load(f)
                     
                     rows = []
-                    for pid, posts in data.items():
+                    for pid, profile_data in data.items():
                         # Filter by profile check
                         if target_profile != "all" and pid != target_profile:
                             continue
-                            
-                        # Get profile name for display? Or just ID. ID is fine.
                         
-                        for post_id, val in posts.items():
-                            timestamp = ""
-                            link = ""
+                        # Get comments from profile data
+                        comments = profile_data.get("comments", [])
+                        for comment_entry in comments:
+                            timestamp = comment_entry.get("timestamp", "")
+                            comment_text = comment_entry.get("comment_text", "")
+                            user_id = comment_entry.get("user_id", "unknown")
                             
-                            if isinstance(val, dict):
-                                timestamp = val.get("timestamp", "")
-                                link = val.get("link", "")
-                            else:
-                                timestamp = str(val) # Legacy support
+                            # Format timestamp for display
+                            try:
+                                dt = datetime.datetime.fromisoformat(timestamp)
+                                formatted_time = dt.strftime("%Y-%m-%d %H:%M:%S")
+                            except:
+                                formatted_time = timestamp
                             
-                            rows.append((pid, post_id, link, timestamp))
+                            rows.append((pid, user_id, formatted_time, comment_text))
                     
-                    # Sort by timestamp desc (index 3)
-                    rows.sort(key=lambda x: x[3], reverse=True)
+                    # Sort by timestamp desc (index 2)
+                    rows.sort(key=lambda x: x[2], reverse=True)
                     
                     self.hist_table.setRowCount(len(rows))
-                    for i, (pid, post_id, link, ts) in enumerate(rows):
+                    for i, (pid, uid, ts, comment) in enumerate(rows):
                         self.hist_table.setItem(i, 0, QTableWidgetItem(pid))
-                        self.hist_table.setItem(i, 1, QTableWidgetItem(post_id))
-                        self.hist_table.setItem(i, 2, QTableWidgetItem(link))
-                        self.hist_table.setItem(i, 3, QTableWidgetItem(ts))
+                        self.hist_table.setItem(i, 1, QTableWidgetItem(uid))
+                        self.hist_table.setItem(i, 2, QTableWidgetItem(ts))
+                        self.hist_table.setItem(i, 3, QTableWidgetItem(comment))
         except Exception as e:
             self.log(f"Error loading history: {e}")
 
@@ -822,16 +824,9 @@ class MainWindow(QMainWindow):
             pass
 
     def on_history_cell_double_clicked(self, row, column):
-        try:
-            # Get link from column 2
-            link_item = self.hist_table.item(row, 2)
-            if link_item:
-                link = link_item.text()
-                if link.startswith("http"):
-                    import webbrowser
-                    webbrowser.open(link)
-        except Exception as e:
-            self.log(f"Error opening link: {e}")
+        # No longer needed since we removed link column
+        # But keep function to avoid errors
+        pass
 
     def save_api_key(self):
         key = self.api_key_input.text()

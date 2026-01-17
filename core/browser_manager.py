@@ -425,11 +425,12 @@ class BrowserManager:
     def process_reply_comments(self, profile_id, post_element, settings, previously_replied_users=None):
         """
         Special mode: Click 'View more answers', scan comments, check keywords, and reply.
-        Returns: (replies_made_count, new_replied_user_ids_list)
+        Returns: (replies_made_count, new_replied_user_ids_list, comment_contents_list)
+        comment_contents_list: List of dicts with {'user_id': str, 'comment_text': str}
         """
         import re 
         driver = self.drivers.get(profile_id)
-        if not driver: return 0, []
+        if not driver: return 0, [], []
         
         raw_keywords = settings.get("keywords", "")
         if isinstance(raw_keywords, list):
@@ -447,6 +448,7 @@ class BrowserManager:
         
         replies_made = 0
         new_replied_users = []
+        comment_contents = []  # Store comment content for history
         if previously_replied_users is None:
             previously_replied_users = set()
 
@@ -456,7 +458,7 @@ class BrowserManager:
         
         if not keywords or not responses:
             print(f"[{profile_id}] No keywords or responses loaded.")
-            return 0, []
+            return 0, [], []
             
         print(f"[{profile_id}] Search Keywords: {keywords}")
 
@@ -492,7 +494,7 @@ class BrowserManager:
             # If no expand button found, skip this post
             if not expand_button:
                 print(f"[{profile_id}] No 'View more answers' button found. Skipping this post.")
-                return 0, []
+                return 0, [], []
             
             # Click the expand button
             try:
@@ -505,7 +507,7 @@ class BrowserManager:
                 clicked_expand = True
             except Exception as e:
                 print(f"[{profile_id}] Error clicking expand: {e}")
-                return 0, []
+                return 0, [], []
             
             # Wait longer after clicking before scanning comments
             print(f"[{profile_id}] Waiting 5 seconds after clicking 'View more answers'...")
@@ -618,6 +620,7 @@ class BrowserManager:
             # If no comments found, close modal and skip
             if len(comment_items) == 0:
                 print(f"[{profile_id}] No comments found. Closing modal and skipping this post.")
+                return 0, [], []
                 if modal_dialog:
                     try:
                         close_btns = driver.find_elements(By.XPATH, "//div[@role='dialog']//div[@aria-label='Close' or @aria-label='Đóng']")
@@ -636,7 +639,7 @@ class BrowserManager:
                             ActionChains(driver).send_keys(Keys.ESCAPE).perform()
                         except:
                             pass
-                return 0, []
+                return 0, [], []
 
             # Iterate - use index to re-find elements and avoid stale references
             for i in range(len(comment_items)):
@@ -697,7 +700,9 @@ class BrowserManager:
                         if not text_elements: 
                              continue
 
-                        comment_text = text_elements[0].text.lower()
+                        # Get original comment text (not lowercased) for history
+                        comment_text_original = text_elements[0].text
+                        comment_text = comment_text_original.lower()
                         print(f"[{profile_id}] Checking comment text: {comment_text[:100]}...")  # Log first 100 chars
                     except Exception as e:
                         print(f"[{profile_id}] Error getting comment text: {e}")
@@ -714,24 +719,63 @@ class BrowserManager:
                         print(f"[{profile_id}] ✓ Found keyword '{matched_keyword}' in comment! Text: {comment_text[:100]}...")
                         
                         # --- USER DEDUPLICATION ---
-                        # Attempt to find user ID link
+                        # Attempt to find user ID link - improved extraction for various patterns
                         user_id = None
                         try:
                             # Look for any link with /user/ in href inside this item
-                            user_links = item.find_elements(By.XPATH, ".//a[contains(@href, '/user/')]")
+                            # Pattern 1: Direct /user/123456
+                            # Pattern 2: /groups/.../user/123456/ (user's specific pattern)
+                            # Pattern 3: /user/123456/?__cft__=...
+                            # Try multiple XPath strategies to find user links
+                            user_links = []
+                            
+                            # Strategy 1: Direct a tag with /user/ in href
+                            user_links.extend(item.find_elements(By.XPATH, ".//a[contains(@href, '/user/')]"))
+                            
+                            # Strategy 2: Look for links in the comment author area (usually near the top)
+                            # Try to find the commenter's profile link
+                            try:
+                                author_links = item.find_elements(By.XPATH, ".//a[contains(@href, '/user/') or contains(@href, '/groups/') and contains(@href, '/user/')]")
+                                user_links.extend(author_links)
+                            except:
+                                pass
+                            
+                            # Remove duplicates while preserving order
+                            seen_hrefs = set()
+                            unique_links = []
                             for link in user_links:
+                                try:
+                                    href = link.get_attribute("href")
+                                    if href and href not in seen_hrefs:
+                                        seen_hrefs.add(href)
+                                        unique_links.append(link)
+                                except:
+                                    continue
+                            
+                            # Extract user ID from links
+                            for link in unique_links:
                                 href = link.get_attribute("href")
                                 if href:
+                                    # Regex to extract user ID from various patterns:
+                                    # - /user/123456
+                                    # - /groups/591054007361950/user/1674588802/
+                                    # - /user/123456/?__cft__=...
                                     match = re.search(r'/user/(\d+)', href)
                                     if match:
                                         user_id = match.group(1)
+                                        print(f"[{profile_id}] ✓ Extracted User ID: {user_id} from URL: {href[:100]}...")
                                         break
-                        except: pass
+                        except Exception as e:
+                            print(f"[{profile_id}] Error extracting user ID: {e}")
+                            pass
                         
+                        # Check if already replied to this user
                         if user_id:
                             if user_id in previously_replied_users or user_id in new_replied_users:
-                                print(f"[{profile_id}] Skipping User {user_id} (Already replied).")
+                                print(f"[{profile_id}] ⚠ Skipping User {user_id} (Already replied).")
                                 continue
+                        else:
+                            print(f"[{profile_id}] ⚠ Warning: Could not extract User ID from comment. Proceeding anyway...")
                         
                         # 5. Click Reply - re-find item to avoid stale
                         try:
@@ -791,8 +835,17 @@ class BrowserManager:
                                     replies_made += 1
                                     if user_id:
                                         new_replied_users.append(user_id)
+                                        print(f"[{profile_id}] ✓ Saved User ID {user_id} to replied list")
+                                    else:
+                                        print(f"[{profile_id}] ⚠ Warning: No User ID to save for this reply")
+                                    
+                                    # Save comment content for history
+                                    comment_contents.append({
+                                        'user_id': user_id or 'unknown',
+                                        'comment_text': comment_text_original
+                                    })
                                         
-                                    print(f"[{profile_id}] Replied: {reply_text}")
+                                    print(f"[{profile_id}] ✓ Replied successfully: {reply_text}")
                                     time.sleep(random.uniform(3, 5))
                                 except Exception as e:
                                     print(f"[{profile_id}] Error sending keys: {e}")
@@ -831,4 +884,4 @@ class BrowserManager:
         except Exception as e:
             print(f"Error in process_reply_comments: {e}")
             
-        return replies_made, new_replied_users
+        return replies_made, new_replied_users, comment_contents

@@ -134,6 +134,46 @@ class AutomationWorker(QThread):
             except Exception as e:
                 print(f"Error saving replied users: {e}")
 
+    def save_comment_history(self, comment_contents):
+        """
+        Thread-safe save of comment contents to history
+        comment_contents: List of dicts with {'user_id': str, 'comment_text': str}
+        """
+        if not comment_contents: return
+        
+        with history_lock:
+            data = {}
+            if os.path.exists(self.history_file):
+                try:
+                    with open(self.history_file, 'r', encoding='utf-8') as f:
+                        data = json.load(f)
+                except:
+                    data = {}
+            
+            pid_str = str(self.profile_id)
+            if pid_str not in data:
+                data[pid_str] = {}
+            
+            # Initialize comments list if not exists
+            if "comments" not in data[pid_str]:
+                data[pid_str]["comments"] = []
+            
+            # Append new comment entries with timestamp
+            for comment_data in comment_contents:
+                entry = {
+                    "timestamp": datetime.datetime.now().isoformat(),
+                    "comment_text": comment_data.get("comment_text", ""),
+                    "user_id": comment_data.get("user_id", "unknown")
+                }
+                data[pid_str]["comments"].append(entry)
+            
+            try:
+                with open(self.history_file, 'w', encoding='utf-8') as f:
+                    json.dump(data, f, ensure_ascii=False, indent=4)
+                self.history_data = data
+            except Exception as e:
+                print(f"Error saving comment history: {e}")
+
     # Deprecated
     def save_history(self):
         pass
@@ -273,7 +313,7 @@ class AutomationWorker(QThread):
             
             previous_users = self.get_replied_users()
             
-            replied_count, new_users = self.browser_manager.process_reply_comments(
+            replied_count, new_users, comment_contents = self.browser_manager.process_reply_comments(
                 self.profile_id, 
                 post['element'], 
                 self.reply_settings,
@@ -282,6 +322,10 @@ class AutomationWorker(QThread):
             
             if new_users:
                 self.save_replied_users(new_users)
+            
+            # Save comment contents to history
+            if comment_contents:
+                self.save_comment_history(comment_contents)
             
             if replied_count > 0:
                 self.total_replies_made += replied_count
