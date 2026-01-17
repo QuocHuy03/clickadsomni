@@ -13,7 +13,7 @@ import time
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Facebook Interaction Tool V2.0 - @huyit32")
+        self.setWindowTitle("Facebook Comment Bài Viết Tool V2.0 - @huyit32")
         self.resize(1200, 700)
         
         # Load state
@@ -25,20 +25,21 @@ class MainWindow(QMainWindow):
         self.profile_settings = data.get("settings", {"width": 500, "height": 600, "scale": 0.7, "is_mobile": False})
         self.group_list_data = data.get("groups", "") # Global groups
         self.profile_groups_data = data.get("profile_groups", {}) # Per-profile groups
+        self.comment_list_data = data.get("fallback_comments", "") # Global fallback
+        self.profile_comments_data = data.get("profile_comments", {})
+        self.keyword_list_data = data.get("filtering_keywords", "") # Global keywords
+        self.profile_keywords_data = data.get("profile_keywords", {})
         self.ui_lang = data.get("ui_lang", "English")
         self.name_lang = data.get("name_lang", "English")
         self.daily_limit_data = data.get("daily_limit", 20)
-        self.posts_count_data = data.get("posts_count", 15)
+        self.comment_limit_data = data.get("comment_limit", 1)
         self.delay_range_data = data.get("delay_range", [30, 60])
+        self.analyze_prompt_data = data.get("analyze_prompt", "")
+        self.profile_analyze_prompts_data = data.get("profile_analyze_prompts", {})
         self.schedule_enabled = data.get("schedule_enabled", False)
         self.schedule_time = data.get("schedule_time", "09:00")
         self.schedule_daily = data.get("schedule_daily", True)
         self.schedule_last_run = data.get("schedule_last_run", None)
-        self.reply_comments_enabled = data.get("reply_comments_enabled", False)
-        self.reply_keywords_data = data.get("reply_keywords", "")
-        self.reply_responses_data = data.get("reply_responses", "")
-        self.reply_limit_data = data.get("reply_limit", 5)
-        self.profile_reply_data = data.get("profile_reply_settings", {})
         
         # Central Widget
         central_widget = QWidget()
@@ -126,28 +127,87 @@ class MainWindow(QMainWindow):
         
         self.tabs.addTab(self.groups_tab, "Groups List")
 
-        # ================== TAB 3: SETTINGS ==================
+        # ================== TAB 3: COMMENTS (Fallback) ==================
+        self.comments_tab = QWidget()
+        comments_layout = QVBoxLayout(self.comments_tab)
+        
+        # Profile Selector for Comments
+        comment_header_layout = QHBoxLayout()
+        self.comment_profile_label = QLabel("Select Profile / Chọn Profile:")
+        comment_header_layout.addWidget(self.comment_profile_label)
+        self.comment_profile_selector = QComboBox()
+        self.comment_profile_selector.addItem("Global / Tất cả", "global")
+        for i in range(1, self.profile_count + 1):
+            name = self.profile_names.get(str(i), f"Profile {i}")
+            self.comment_profile_selector.addItem(f"[{i}] {name}", str(i))
+        self.comment_profile_selector.currentIndexChanged.connect(self.on_comment_profile_changed)
+        comment_header_layout.addWidget(self.comment_profile_selector)
+        comment_header_layout.addStretch()
+        comments_layout.addLayout(comment_header_layout)
+
+        self.keyword_label = QLabel("Filtering Keywords (post MUST contain one of these to comment, empty = all):")
+        comments_layout.addWidget(self.keyword_label)
+        self.keyword_input = QTextEdit()
+        self.keyword_input.setPlaceholderText("mua\nbán\ncần tìm\n(Leave empty to process all posts)")
+        self.keyword_input.setFixedHeight(100)
+        self.keyword_input.setText(self.keyword_list_data)
+        comments_layout.addWidget(self.keyword_input)
+
+        self.fallback_label = QLabel("Fallback Comments (one per line, used if AI ignores):")
+        comments_layout.addWidget(self.fallback_label)
+        self.comment_input = QTextEdit()
+        self.comment_input.setPlaceholderText("Tuyệt vời\nInobx mình nhé\nXin giá")
+        self.comment_input.setText(self.comment_list_data)
+        comments_layout.addWidget(self.comment_input)
+
+        # AI Prompts
+        self.analyze_prompt_label = QLabel("AI Analysis Prompt (Use {post_text}):")
+        comments_layout.addWidget(self.analyze_prompt_label)
+        self.analyze_prompt_input = QTextEdit()
+        self.analyze_prompt_input.setPlaceholderText("Leave empty for default")
+        self.analyze_prompt_input.setFixedHeight(80)
+        self.analyze_prompt_input.setText(self.analyze_prompt_data)
+        comments_layout.addWidget(self.analyze_prompt_input)
+        
+        self.save_comments_btn = QPushButton("Save Comments & Prompts")
+        self.save_comments_btn.clicked.connect(self.save_comments)
+        comments_layout.addWidget(self.save_comments_btn)
+        
+        self.tabs.addTab(self.comments_tab, "Comments")
+
+        # ================== TAB 4: SETTINGS ==================
         self.settings_tab = QWidget()
         settings_tab_layout = QVBoxLayout(self.settings_tab)
+        
+        # API Key
+        self.key_group = QGroupBox("Gemini API")
+        key_layout = QVBoxLayout()
+        self.api_key_label = QLabel("API Key:")
+        key_layout.addWidget(self.api_key_label)
+        self.api_key_input = QLineEdit()
+        self.api_key_input.setEchoMode(QLineEdit.Password)
+        key_layout.addWidget(self.api_key_input)
+        self.key_group.setLayout(key_layout)
+        settings_tab_layout.addWidget(self.key_group)
 
         # Behavioral Settings (Daily limit, delays)
         self.behavior_group = QGroupBox("Behavior Settings")
         behavior_layout = QVBoxLayout()
         
         limit_layout = QHBoxLayout()
-        self.daily_limit_label = QLabel("Daily Reply Limit:")
+        self.daily_limit_label = QLabel("Daily Comment Limit:")
         limit_layout.addWidget(self.daily_limit_label)
         self.daily_limit_spin = QSpinBox()
         self.daily_limit_spin.setRange(1, 1000)
         self.daily_limit_spin.setValue(self.daily_limit_data)
         limit_layout.addWidget(self.daily_limit_spin)
 
-        self.posts_count_label = QLabel("Posts to Collect:")
-        limit_layout.addWidget(self.posts_count_label)
-        self.posts_count_spin = QSpinBox()
-        self.posts_count_spin.setRange(5, 100)
-        self.posts_count_spin.setValue(self.posts_count_data)
-        limit_layout.addWidget(self.posts_count_spin)
+        self.comment_limit_label = QLabel("Comments per Post:")
+        limit_layout.addWidget(self.comment_limit_label)
+        self.comment_limit_spin = QSpinBox()
+        self.comment_limit_spin.setRange(1, 10)
+        self.comment_limit_spin.setValue(self.comment_limit_data)
+        limit_layout.addWidget(self.comment_limit_spin)
         behavior_layout.addLayout(limit_layout)
 
         delay_layout = QHBoxLayout()
@@ -307,11 +367,11 @@ class MainWindow(QMainWindow):
         # History Table
         self.hist_table = QTableWidget()
         self.hist_table.setColumnCount(4)
-        self.hist_table.setHorizontalHeaderLabels(["Profile ID", "User ID", "Timestamp / Thời gian", "Comment Content / Nội dung bình luận"])
+        self.hist_table.setHorizontalHeaderLabels(["Profile ID", "Post ID", "Link Posts", "Timestamp / Thời gian"])
         self.hist_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.hist_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        self.hist_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        self.hist_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        self.hist_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.hist_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
         history_layout.addWidget(self.hist_table)
         
         self.tabs.addTab(self.history_tab, "History")
@@ -326,63 +386,6 @@ class MainWindow(QMainWindow):
         help_layout.addWidget(self.help_text)
         
         self.tabs.addTab(self.help_tab, "Help / Hướng Dẫn")
-
-        # ================== TAB 7: REPLY COMMENTS ==================
-        self.reply_tab = QWidget()
-        reply_layout = QVBoxLayout(self.reply_tab)
-        
-        # Profile Selector
-        reply_header_layout = QHBoxLayout()
-        self.reply_profile_label = QLabel("Select Profile / Chọn Profile:")
-        reply_header_layout.addWidget(self.reply_profile_label)
-        self.reply_profile_selector = QComboBox()
-        self.reply_profile_selector.addItem("Global / Tất cả", "global")
-        for i in range(1, self.profile_count + 1):
-            name = self.profile_names.get(str(i), f"Profile {i}")
-            self.reply_profile_selector.addItem(f"[{i}] {name}", str(i))
-        self.reply_profile_selector.currentIndexChanged.connect(self.on_reply_profile_changed)
-        reply_header_layout.addWidget(self.reply_profile_selector)
-        reply_header_layout.addStretch()
-        reply_layout.addLayout(reply_header_layout)
-
-        # Enable Checkbox
-        self.reply_enable_check = QCheckBox("Enable Reply Comment Mode / Bật Chế độ Reply Comment")
-        self.reply_enable_check.setChecked(self.reply_comments_enabled)
-        reply_layout.addWidget(self.reply_enable_check)
-
-        # Keywords
-        self.reply_keyword_label = QLabel("Keywords to Search (in 'View more answers' modal):")
-        reply_layout.addWidget(self.reply_keyword_label)
-        self.reply_keyword_input = QTextEdit()
-        self.reply_keyword_input.setPlaceholderText("inbox\ngiá\ntư vấn")
-        self.reply_keyword_input.setText(self.reply_keywords_data)
-        reply_layout.addWidget(self.reply_keyword_input)
-
-        # Responses
-        self.reply_response_label = QLabel("Responses to Reply (Randomly selected):")
-        reply_layout.addWidget(self.reply_response_label)
-        self.reply_response_input = QTextEdit()
-        self.reply_response_input.setPlaceholderText("Check inbox mình nhé\nĐã ib ạ")
-        self.reply_response_input.setText(self.reply_responses_data)
-        reply_layout.addWidget(self.reply_response_input)
-
-        # Limit
-        limit_layout = QHBoxLayout()
-        self.reply_limit_label = QLabel("Max Replies per Post:")
-        limit_layout.addWidget(self.reply_limit_label)
-        self.reply_limit_spin = QSpinBox()
-        self.reply_limit_spin.setRange(1, 50)
-        self.reply_limit_spin.setValue(self.reply_limit_data)
-        limit_layout.addWidget(self.reply_limit_spin)
-        limit_layout.addStretch()
-        reply_layout.addLayout(limit_layout)
-
-        # Save Button
-        self.save_reply_btn = QPushButton("Save Reply Settings")
-        self.save_reply_btn.clicked.connect(self.save_reply_settings)
-        reply_layout.addWidget(self.save_reply_btn)
-        
-        self.tabs.addTab(self.reply_tab, "Reply Comments")
 
         # Initialize Data
         self.workers = {}
@@ -435,8 +438,14 @@ class MainWindow(QMainWindow):
                 "cookies": self.profile_cookies,
                 "groups": self.group_list_data, # Global groups
                 "profile_groups": self.profile_groups_data, # Per-profile groups
+                "fallback_comments": self.comment_list_data,
+                "profile_comments": self.profile_comments_data,
+                "filtering_keywords": self.keyword_list_data,
+                "profile_keywords": self.profile_keywords_data,
+                "analyze_prompt": self.analyze_prompt_data,
+                "profile_analyze_prompts": self.profile_analyze_prompts_data,
                 "daily_limit": self.daily_limit_spin.value(),
-                "posts_count": self.posts_count_spin.value(),
+                "comment_limit": self.comment_limit_spin.value(),
                 "delay_range": [self.delay_min_spin.value(), self.delay_max_spin.value()],
                 "ui_lang": getattr(self, "ui_lang", "English"),
                 "name_lang": getattr(self, "name_lang", "English"),
@@ -450,12 +459,7 @@ class MainWindow(QMainWindow):
                     "scale": self.scale_spin.value(),
                     "scale": self.scale_spin.value(),
                     "is_mobile": self.mobile_check.isChecked()
-                },
-                "reply_comments_enabled": self.reply_enable_check.isChecked(),
-                "reply_keywords": self.reply_keywords_data,
-                "reply_responses": self.reply_responses_data,
-                "reply_limit": self.reply_limit_data,
-                "profile_reply_settings": self.profile_reply_data
+                }
             }
             with open("profiles.json", "w", encoding='utf-8') as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
@@ -486,45 +490,34 @@ class MainWindow(QMainWindow):
         self.save_data()
         self.log(f"Groups saved for {self.group_profile_selector.currentText()}.")
 
+    def on_comment_profile_changed(self, index):
+        profile_id = self.comment_profile_selector.currentData()
+        if profile_id == "global":
+            self.keyword_input.setText(self.keyword_list_data)
+            self.comment_input.setText(self.comment_list_data)
+            self.analyze_prompt_input.setText(self.analyze_prompt_data)
+        else:
+            self.keyword_input.setText(self.profile_keywords_data.get(profile_id, ""))
+            self.comment_input.setText(self.profile_comments_data.get(profile_id, ""))
+            self.analyze_prompt_input.setText(self.profile_analyze_prompts_data.get(profile_id, ""))
 
-    def on_reply_profile_changed(self, index):
-        profile_id = self.reply_profile_selector.currentData()
+    def save_comments(self):
+        profile_id = self.comment_profile_selector.currentData()
+        keywords = self.keyword_input.toPlainText()
+        comments = self.comment_input.toPlainText()
+        analyze = self.analyze_prompt_input.toPlainText()
         
         if profile_id == "global":
-            self.reply_enable_check.setChecked(self.reply_comments_enabled)
-            self.reply_keyword_input.setText(self.reply_keywords_data)
-            self.reply_response_input.setText(self.reply_responses_data)
-            self.reply_limit_spin.setValue(self.reply_limit_data)
+            self.keyword_list_data = keywords
+            self.comment_list_data = comments
+            self.analyze_prompt_data = analyze
         else:
-            p_data = self.profile_reply_data.get(profile_id, {})
-            self.reply_enable_check.setChecked(p_data.get("enabled", False))
-            self.reply_keyword_input.setText(p_data.get("keywords", ""))
-            self.reply_response_input.setText(p_data.get("responses", ""))
-            self.reply_limit_spin.setValue(p_data.get("limit", 5))
-
-    def save_reply_settings(self):
-        profile_id = self.reply_profile_selector.currentData()
-        enabled = self.reply_enable_check.isChecked()
-        keywords = self.reply_keyword_input.toPlainText()
-        responses = self.reply_response_input.toPlainText()
-        limit = self.reply_limit_spin.value()
-        
-        if profile_id == "global":
-            self.reply_comments_enabled = enabled
-            self.reply_keywords_data = keywords
-            self.reply_responses_data = responses
-            self.reply_limit_data = limit
-        else:
-            if profile_id not in self.profile_reply_data:
-                self.profile_reply_data[profile_id] = {}
-            
-            self.profile_reply_data[profile_id]["enabled"] = enabled
-            self.profile_reply_data[profile_id]["keywords"] = keywords
-            self.profile_reply_data[profile_id]["responses"] = responses
-            self.profile_reply_data[profile_id]["limit"] = limit
+            self.profile_keywords_data[profile_id] = keywords
+            self.profile_comments_data[profile_id] = comments
+            self.profile_analyze_prompts_data[profile_id] = analyze
             
         self.save_data()
-        self.log(f"Reply settings saved for {self.reply_profile_selector.currentText()}.")
+        self.log(f"Comment settings saved for {self.comment_profile_selector.currentText()}.")
 
     # Alias for compatibility
     def save_profiles(self):
@@ -539,7 +532,9 @@ class MainWindow(QMainWindow):
         self.update_schedule_status()
         self.log("Settings saved.")
 
-
+    # Alias for compatibility
+    def save_profiles(self):
+        self.save_data()
 
     def init_table_data(self):
         self.table.setRowCount(self.profile_count)
@@ -759,36 +754,34 @@ class MainWindow(QMainWindow):
                     data = json.load(f)
                     
                     rows = []
-                    for pid, profile_data in data.items():
+                    for pid, posts in data.items():
                         # Filter by profile check
                         if target_profile != "all" and pid != target_profile:
                             continue
+                            
+                        # Get profile name for display? Or just ID. ID is fine.
                         
-                        # Get comments from profile data
-                        comments = profile_data.get("comments", [])
-                        for comment_entry in comments:
-                            timestamp = comment_entry.get("timestamp", "")
-                            comment_text = comment_entry.get("comment_text", "")
-                            user_id = comment_entry.get("user_id", "unknown")
+                        for post_id, val in posts.items():
+                            timestamp = ""
+                            link = ""
                             
-                            # Format timestamp for display
-                            try:
-                                dt = datetime.datetime.fromisoformat(timestamp)
-                                formatted_time = dt.strftime("%Y-%m-%d %H:%M:%S")
-                            except:
-                                formatted_time = timestamp
+                            if isinstance(val, dict):
+                                timestamp = val.get("timestamp", "")
+                                link = val.get("link", "")
+                            else:
+                                timestamp = str(val) # Legacy support
                             
-                            rows.append((pid, user_id, formatted_time, comment_text))
+                            rows.append((pid, post_id, link, timestamp))
                     
-                    # Sort by timestamp desc (index 2)
-                    rows.sort(key=lambda x: x[2], reverse=True)
+                    # Sort by timestamp desc (index 3)
+                    rows.sort(key=lambda x: x[3], reverse=True)
                     
                     self.hist_table.setRowCount(len(rows))
-                    for i, (pid, uid, ts, comment) in enumerate(rows):
+                    for i, (pid, post_id, link, ts) in enumerate(rows):
                         self.hist_table.setItem(i, 0, QTableWidgetItem(pid))
-                        self.hist_table.setItem(i, 1, QTableWidgetItem(uid))
-                        self.hist_table.setItem(i, 2, QTableWidgetItem(ts))
-                        self.hist_table.setItem(i, 3, QTableWidgetItem(comment))
+                        self.hist_table.setItem(i, 1, QTableWidgetItem(post_id))
+                        self.hist_table.setItem(i, 2, QTableWidgetItem(link))
+                        self.hist_table.setItem(i, 3, QTableWidgetItem(ts))
         except Exception as e:
             self.log(f"Error loading history: {e}")
 
@@ -824,9 +817,16 @@ class MainWindow(QMainWindow):
             pass
 
     def on_history_cell_double_clicked(self, row, column):
-        # No longer needed since we removed link column
-        # But keep function to avoid errors
-        pass
+        try:
+            # Get link from column 2
+            link_item = self.hist_table.item(row, 2)
+            if link_item:
+                link = link_item.text()
+                if link.startswith("http"):
+                    import webbrowser
+                    webbrowser.open(link)
+        except Exception as e:
+            self.log(f"Error opening link: {e}")
 
     def save_api_key(self):
         key = self.api_key_input.text()
@@ -855,6 +855,7 @@ class MainWindow(QMainWindow):
             self.log(f"Profile {profile_id} is already running.")
             return
 
+        api_key = self.api_key_input.text()
         proxy = self.profile_proxies.get(str(profile_id), "").strip()
         cookie = self.profile_cookies.get(str(profile_id), "").strip()
         
@@ -876,33 +877,46 @@ class MainWindow(QMainWindow):
             
         group_list = [g.strip() for g in raw_groups if g.strip()]
 
-        # Settings
+        # Get Fallback Comments
+        profile_comments_raw = self.profile_comments_data.get(str(profile_id), "").strip()
+        if profile_comments_raw:
+            raw_comments = profile_comments_raw.split('\n')
+        else:
+            raw_comments = self.comment_list_data.split('\n')
+        comment_list = [c.strip() for c in raw_comments if c.strip()]
+
+        # Get Filtering Keywords
+        profile_keywords_raw = self.profile_keywords_data.get(str(profile_id), "").strip()
+        if profile_keywords_raw:
+            raw_keywords = profile_keywords_raw.split('\n')
+        else:
+            raw_keywords = self.keyword_list_data.split('\n')
+        keyword_list = [k.strip().lower() for k in raw_keywords if k.strip()]
+        
+        # New Settings
         daily_limit = self.daily_limit_spin.value()
-        posts_count = self.posts_count_spin.value()
+        comment_limit = self.comment_limit_spin.value()
         delay_range = [self.delay_min_spin.value(), self.delay_max_spin.value()]
         
-        # Get Reply Settings
-        profile_reply_config = self.profile_reply_data.get(str(profile_id), {})
-        
-        reply_settings = {
-            "enabled": True,  # Always enabled now
-            "keywords": profile_reply_config.get("keywords", self.reply_keywords_data),
-            "responses": profile_reply_config.get("responses", self.reply_responses_data),
-            "limit": profile_reply_config.get("limit", self.reply_limit_data)
-        }
+        # AI Prompts
+        analyze_prompt = self.profile_analyze_prompts_data.get(str(profile_id), "").strip()
+        if not analyze_prompt:
+            analyze_prompt = self.analyze_prompt_data
 
         # Initialize Worker
         worker = AutomationWorker(
             profile_id=profile_id,
-            api_key="",  # Not needed for reply mode
+            api_key=api_key,
             group_list=group_list,
+            fallback_comments=comment_list,
+            filtering_keywords=keyword_list,
             proxy=proxy if proxy else None,
             cookie=cookie if cookie else None,
             window_args={'width': width, 'height': height, 'scale': scale, 'total': self.profile_count, 'is_mobile': is_mobile},
             daily_limit=daily_limit,
-            posts_count=posts_count,
+            comment_limit=comment_limit,
             delay_range=delay_range,
-            reply_settings=reply_settings
+            analyze_prompt=analyze_prompt if analyze_prompt else None
         )
         worker.log_signal.connect(self.log)
         worker.status_signal.connect(lambda status, r=profile_id-1: self.update_status(r, status))
@@ -1046,11 +1060,13 @@ class MainWindow(QMainWindow):
                 "add_profile": "+ Add Profile",
                 "delete_profile": "Delete",
                 "save_groups": "Save Groups",
+                "save_comments": "Save Comments",
                 "save_settings": "Save All Settings",
                 "save_lang": "Save & Apply Language",
                 # Tabs
                 "dashboard": "Dashboard",
                 "groups": "Groups List",
+                "comments": "Comments",
                 "settings": "Settings",
                 # Table Headers
                 "col_name": "Profile Name",
@@ -1063,11 +1079,20 @@ class MainWindow(QMainWindow):
                 "groups_label": "Facebook Groups (one per line):",
                 "profile_selector": "Select Profile:",
                 "global_opt": "Global / All Profiles",
+                # Comments Tab
+                "comment_profile_label": "Select Profile:",
+                "keyword_label": "Filtering Keywords (post MUST contain one of these to comment, empty = all):",
+                "fallback_label": "Fallback Comments (one per line, used if AI ignores):",
+                # Comments Tab - Prompts
+                "analyze_prompt": "AI Analysis Prompt (Use {post_text}):",
+                "save_comments": "Save Comments & Prompts",
                 # Settings - API
+                "api_group": "Gemini API",
+                "api_key_label": "API Key:",
                 # Settings - Behavior
                 "behavior_group": "Behavior Settings",
-                "daily_limit": "Daily Reply Limit:",
-                "posts_count": "Posts to Collect:",
+                "daily_limit": "Daily Comment Limit:",
+                "comment_limit": "Comments per Post:",
                 "delay_min": "Delay Min (s):",
                 "delay_max": "Delay Max (s):",
                 # Settings - Window
@@ -1089,13 +1114,6 @@ class MainWindow(QMainWindow):
                 "help_tab": "Help",
                 "history_tab": "History",
                 "filter_profile": "Filter Profile:",
-                "reply_tab": "Reply Comments",
-                # Reply Tab
-                "reply_enable_check": "Enable Reply Comment Mode",
-                "reply_keyword_label": "Keywords to Search (in 'View more answers' modal):",
-                "reply_response_label": "Responses to Reply (Randomly selected):",
-                "reply_limit_label": "Max Replies per Post:",
-                "save_reply_btn": "Save Reply Settings",
             },
             "Vietnamese": {
                 # Buttons
@@ -1104,11 +1122,13 @@ class MainWindow(QMainWindow):
                "add_profile": "+ Thêm Profile",
                 "delete_profile": "Xóa",
                 "save_groups": "Lưu Nhóm",
+                "save_comments": "Lưu Bình Luận",
                 "save_settings": "Lưu Toàn Bộ",
                 "save_lang": "Lưu & Áp Dụng",
                 # Tabs
                 "dashboard": "Bảng Điều Khiển",
                 "groups": "Danh Sách Nhóm",
+                "comments": "Bình Luận",
                 "settings": "Cài Đặt",
                 # Table Headers
                 "col_name": "Tên Profile",
@@ -1121,10 +1141,20 @@ class MainWindow(QMainWindow):
                 "groups_label": "Danh sách nhóm Facebook (mỗi dòng 1 link):",
                 "profile_selector": "Chọn Profile:",
                 "global_opt": "Chung / Tất cả Profile",
+                # Comments Tab
+                "comment_profile_label": "Chọn Profile:",
+                "keyword_label": "Từ khóa lọc (bài viết PHẢI chứa từ này, để trống = tất cả):",
+                "fallback_label": "Bình luận dự phòng (mỗi dòng 1 câu, dùng khi AI bỏ qua):",
+                # Comments Tab - Prompts
+                "analyze_prompt": "Prompt Phân tích AI (Dùng {post_text}):",
+                "save_comments": "Lưu Bình Luận & Prompt",
+                # Settings - API
+                "api_group": "Gemini API",
+                "api_key_label": "Khóa API:",
                 # Settings - Behavior
                 "behavior_group": "Cài Đặt Hành Vi",
-                "daily_limit": "Giới hạn trả lời ngày:",
-                "posts_count": "Số bài viết cần thu thập:",
+                "daily_limit": "Giới hạn bình luận ngày:",
+                "comment_limit": "Số bình luận / bài viết:",
                 "delay_min": "Chờ tối thiểu (s):",
                 "delay_max": "Chờ tối đa (s):",
                 # Settings - Window
@@ -1146,13 +1176,6 @@ class MainWindow(QMainWindow):
                 "help_tab": "Hướng Dẫn",
                 "history_tab": "Lịch Sử",
                 "filter_profile": "Lọc theo Profile:",
-                "reply_tab": "Trả lời bình luận",
-                # Reply Tab
-                "reply_enable_check": "Bật chế độ Trả lời bình luận",
-                "reply_keyword_label": "Từ khóa tìm kiếm (trong modal 'Xem thêm câu trả lời'):",
-                "reply_response_label": "Nội dung trả lời (Chọn ngẫu nhiên):",
-                "reply_limit_label": "Số lượng trả lời tối đa mỗi bài:",
-                "save_reply_btn": "Lưu Cài đặt Trả lời",
             }
         }
         
@@ -1163,27 +1186,22 @@ class MainWindow(QMainWindow):
         self.stop_all_btn.setText(t["stop_all"])
         self.add_profile_btn.setText(t["add_profile"])
         self.save_groups_btn.setText(t["save_groups"])
+        self.save_comments_btn.setText(t["save_comments"])
         self.save_settings_btn.setText(t["save_settings"])
         self.save_lang_btn.setText(t["save_lang"])
         
         # Tabs
         self.tabs.setTabText(0, t["dashboard"])
         self.tabs.setTabText(1, t["groups"])
-        self.tabs.setTabText(2, t["settings"])
-        self.tabs.setTabText(3, t["history_tab"])
-        self.tabs.setTabText(4, t["help_tab"])
-        self.tabs.setTabText(5, t["reply_tab"])
+        self.tabs.setTabText(2, t["comments"])
+        self.tabs.setTabText(3, t["settings"])
+        self.tabs.setTabText(4, t["history_tab"])
+        self.tabs.setTabText(3, t["settings"])
+        self.tabs.setTabText(4, t["history_tab"])
+        self.tabs.setTabText(5, t["help_tab"])
         
         if hasattr(self, 'history_filter_label'):
              self.history_filter_label.setText(t["filter_profile"])
-             
-        # Labels - Reply Tab
-        if hasattr(self, 'reply_enable_check'):
-             self.reply_enable_check.setText(t["reply_enable_check"])
-             self.reply_keyword_label.setText(t["reply_keyword_label"])
-             self.reply_response_label.setText(t["reply_response_label"])
-             self.reply_limit_label.setText(t["reply_limit_label"])
-             self.save_reply_btn.setText(t["save_reply_btn"])
              
         # Initialize History UI if needed (force populate filter)
         if hasattr(self, 'load_history_ui'):
@@ -1203,11 +1221,23 @@ class MainWindow(QMainWindow):
         self.profile_selector_label.setText(t["profile_selector"])
         # Update combobox global item text
         self.group_profile_selector.setItemText(0, t["global_opt"])
+
+        # Labels - Comments
+        self.comment_profile_label.setText(t["comment_profile_label"])
+        # Update comment profile selector global item
+        self.comment_profile_selector.setItemText(0, t["global_opt"])
+        
+        self.keyword_label.setText(t["keyword_label"])
+        self.fallback_label.setText(t["fallback_label"])
+        self.analyze_prompt_label.setText(t["analyze_prompt"])
         
         # Settings
+        self.key_group.setTitle(t["api_group"])
+        self.api_key_label.setText(t["api_key_label"])
+        
         self.behavior_group.setTitle(t["behavior_group"])
         self.daily_limit_label.setText(t["daily_limit"])
-        self.posts_count_label.setText(t["posts_count"])
+        self.comment_limit_label.setText(t["comment_limit"])
         self.delay_min_label.setText(t["delay_min"])
         self.delay_max_label.setText(t["delay_max"])
         
@@ -1260,7 +1290,12 @@ class MainWindow(QMainWindow):
     <li>Click "Save Groups" to save your list</li>
 </ul>
 
-<h3>3. Settings Tab</h3>
+<h3>3. Comments Tab</h3>
+<p><b>Filtering Keywords:</b> Enter keywords that posts MUST contain to be processed.</p>
+<p><b>Fallback Comments:</b> Used when AI decides not to reply or fails.</p>
+<p><b>AI Prompts:</b> Customize how AI analyzes and replies. Use {post_text} in Analysis and {reason}, {context_text} in Reply.</p>
+
+<h3>4. Settings Tab</h3>
     <li><b>Scale:</b> Adjust display scale (0.1 - 3.0)</li>
     <li><b>Mobile Mode:</b> Enable mobile view</li>
 </ul>
@@ -1289,8 +1324,8 @@ class MainWindow(QMainWindow):
         <ul>
             <li>Join groups if needed</li>
             <li>Scroll through posts</li>
-            <li>Find comments with matching keywords</li>
-            <li>Reply to relevant comments</li>
+            <li>Analyze posts using AI</li>
+            <li>Comment on relevant posts</li>
         </ul>
     </li>
 </ol>
@@ -1332,11 +1367,18 @@ class MainWindow(QMainWindow):
     <li>Nhấn "Lưu Nhóm" để lưu danh sách</li>
 </ul>
 
-<h3>3. Tab Cài Đặt</h3>
+<h3>3. Tab Bình Luận</h3>
+<p><b>Từ Khóa Lọc:</b> Nhập các từ khóa mà bài viết PHẢI chứa để bot tương tác.</p>
+<p><b>Bình Luận Dự Phòng:</b> Dùng khi AI không trả lời hoặc lỗi.</p>
+<p><b>Prompt AI:</b> Tùy chỉnh cách AI phân tích và trả lời. Dùng {post_text} trong Phân tích và {reason}, {context_text} trong Trả lời.</p>
+
+<h3>4. Tab Cài Đặt</h3>
+<p><b>Gemini API:</b> Cần thiết để chạy logic AI.</p>
 <p><b>Hành Vi:</b> 
     <ul>
-        <li><b>Giới Hạn Ngày:</b> Số trả lời tối đa mỗi profile được chạy mỗi phiên.</li>
-        <li><b>Thời Gian Chờ:</b> Thời gian chờ ngẫu nhiên giữa các lần trả lời để tránh bị quét.</li>
+        <li><b>Giới Hạn Ngày:</b> Số bình luận tối đa mỗi profile được chạy mỗi phiên.</li>
+        <li><b>Số Bình Luận/Bài:</b> Số lượt trả lời cho mỗi bài viết.</li>
+        <li><b>Thời Gian Chờ:</b> Thời gian chờ ngẫu nhiên giữa các lần bình luận để tránh bị quét.</li>
     </ul>
 </p>
 <p><b>Cửa Sổ Trình Duyệt:</b> Chỉnh kích thước, tỷ lệ hoặc bật Chế Độ Di Động.</p>
@@ -1359,8 +1401,8 @@ class MainWindow(QMainWindow):
         <ul>
             <li>Tham gia nhóm nếu cần</li>
             <li>Cuộn qua các bài viết</li>
-            <li>Tìm các bình luận có từ khóa phù hợp</li>
-            <li>Trả lời các bình luận liên quan</li>
+            <li>Phân tích bài viết bằng AI</li>
+            <li>Bình luận vào các bài viết liên quan</li>
         </ul>
     </li>
 </ol>

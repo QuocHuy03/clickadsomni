@@ -3,7 +3,6 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
-from selenium.common.exceptions import WebDriverException
 import time
 import os
 import random
@@ -34,16 +33,6 @@ class BrowserManager:
         options.add_argument(f"user-data-dir={profile_path}")
         options.add_argument("--disable-infobars")
         options.add_argument("--disable-notifications")
-        
-        # Fix Chrome crash issues
-        options.add_argument("--no-sandbox")
-        options.add_argument("--disable-dev-shm-usage")
-        options.add_argument("--disable-gpu")
-        options.add_argument("--disable-software-rasterizer")
-        
-        # Use different remote debugging port for each profile to avoid conflicts
-        debug_port = 9222 + int(profile_id)
-        options.add_argument(f"--remote-debugging-port={debug_port}")
         
         # Proxy Setup
         if proxy:
@@ -79,10 +68,7 @@ class BrowserManager:
         options.add_experimental_option('useAutomationExtension', False)
 
         try:
-            # Add service to handle ChromeDriver better
-            from selenium.webdriver.chrome.service import Service
-            service = Service()
-            driver = webdriver.Chrome(service=service, options=options)
+            driver = webdriver.Chrome(options=options)
             self.drivers[profile_id] = driver
             
             # Additional script to hide webdriver property
@@ -312,576 +298,181 @@ class BrowserManager:
         except:
             return False
 
-    def collect_posts_batch(self, profile_id, min_count=10, max_scrolls=None):
+    def get_visible_posts(self, profile_id):
         """
-        Scrolls and collects posts until min_count is reached.
-        If the feed không còn bài mới (scroll nhiều lần nhưng không có post mới),
-        sẽ dừng lại để tránh vòng lặp vô hạn.
-        Returns a list of unique dicts: {'text': str, 'element': WebElement, 'id': str}
+        Scrapes visible posts. Returns a list of dicts: {'text': str, 'element': WebElement, 'id': str}
         """
         driver = self.drivers.get(profile_id)
         if not driver:
             return []
         
-        collected_posts = []
-        seen_elements = set() # To track uniqueness by WebElement reference or ID if possible
-        
-        # New XPath from user
-        post_xpath = "//div[@role='article' or @role='feed']//div[@class='x1n2onr6 x1ja2u2z']"
-        
-        import re
-        
-        scroll_attempts = 0
-        no_new_rounds = 0  # số lần scroll liên tiếp mà không có post mới
-        while len(collected_posts) < min_count:
-            try:
-                # Find current visible elements
-                elements = driver.find_elements(By.XPATH, post_xpath)
-                
-                # Process found elements
-                new_found = 0
-                for container in elements:
-                    if container in seen_elements:
+        posts_data = []
+        try:
+            # User-provided XPath for post containers
+            post_containers = driver.find_elements(By.XPATH, "//div[@role='article' or @role='feed']//div[@class='x1n2onr6 x1ja2u2z']")
+            
+            import re
+            
+            for container in post_containers:
+                try:
+                    # Skip if already commented by bot (DOM check)
+                    if container.get_attribute('data-bot-commented') == 'true':
                         continue
                     
-                    try:
-                        # Skip if already commented by bot (DOM check)
-                        if container.get_attribute('data-bot-commented') == 'true':
-                            continue
+                    text_content = container.text
+                    if len(text_content) > 50: # Filter short/empty ones
                         
-                        text_content = container.text
-                        if len(text_content) > 50: # Filter short/empty ones
+                        # Extract Post ID
+                        post_id = None
+                        try:
+                            # User-suggested XPath logic: find the timestamp/link that contains 'posts' or similar
+                            # We search for ANY link that looks like a permalink within this container
+                            # Prioritize user's 'posts' keyword
+                            links = container.find_elements(By.XPATH, ".//a[contains(@href, '/posts/') or contains(@href, '/permalink/') or contains(@href, '/videos/') or contains(@href, 'fbid=')]")
                             
-                            # Extract Post ID
-                            post_id = None
                             valid_link = None
-                            try:
-                                links = container.find_elements(By.XPATH, ".//a[contains(@href, '/posts/') or contains(@href, '/permalink/') or contains(@href, '/videos/') or contains(@href, 'fbid=')]")
-                                
-                                for link in links:
-                                    href = link.get_attribute('href')
-                                    if href and ('facebook.com' in href or 'fb.com' in href):
-                                        valid_link = href
-                                        break
-                                
-                                if valid_link:
-                                    # Regex to extract ID
-                                    match = re.search(r'(?:posts/|permalink/|fbid=|videos/)(\d+)', valid_link)
-                                    if match:
-                                        post_id = match.group(1)
-                            except Exception as e:
-                                pass # ID extraction is optional but good for history
+                            for link in links:
+                                href = link.get_attribute('href')
+                                if href and ('facebook.com' in href or 'fb.com' in href):
+                                    valid_link = href
+                                    break
+                            
+                            if valid_link:
+                                # Regex to extract ID
+                                # Matches: /posts/12345, /permalink/12345, fbid=12345
+                                match = re.search(r'(?:posts/|permalink/|fbid=|videos/)(\d+)', valid_link)
+                                if match:
+                                    post_id = match.group(1)
+                        except Exception as e:
+                            print(f"ID extraction error: {e}")
 
-                            collected_posts.append({'text': text_content, 'element': container, 'id': post_id, 'link': valid_link})
-                            seen_elements.add(container)
-                            new_found += 1
-                    except:
-                        continue
-                
-                print(f"[{profile_id}] Collected {len(collected_posts)}/{min_count} posts (Scrolled {scroll_attempts}). New this round: {new_found}")
-                
-                if len(collected_posts) >= min_count:
-                    break
-                
-                # Nếu không có bài mới, tăng bộ đếm no_new_rounds
-                if new_found == 0:
-                    no_new_rounds += 1
-                else:
-                    no_new_rounds = 0
-                
-                # Nếu scroll nhiều lần liên tiếp mà không có bài mới -> dừng (feed hết bài)
-                if no_new_rounds >= 3:
-                    print(f"[{profile_id}] No new posts after multiple scrolls. Stopping at {len(collected_posts)} posts.")
-                    break
-                
-                # Scroll nếu chưa đủ
-                self.scroll_feed(profile_id, scrolls=1)
-                scroll_attempts += 1
-                time.sleep(2) # Chờ load thêm bài
-                
-            except Exception as e:
-                print(f"Error collecting posts: {e}")
-                break
-                
-        return collected_posts
+                        posts_data.append({'text': text_content, 'element': container, 'id': post_id, 'link': valid_link})
+                except:
+                    continue
+        except Exception as e:
+            print(f"Error getting posts: {e}")
+            
+        return posts_data
 
-    def scroll_to_first_post(self, profile_id, first_post_element):
-        """
-        Scroll back to the first post after collecting all posts
-        """
+    def comment_on_post(self, profile_id, post_element, comment_text):
         driver = self.drivers.get(profile_id)
         if not driver:
             return False
-        
+            
         try:
-            # Scroll the first post element into view
-            driver.execute_script("arguments[0].scrollIntoView({block: 'start', inline: 'nearest'});", first_post_element)
-            time.sleep(2)  # Wait for scroll to complete
-            return True
-        except Exception as e:
-            print(f"[{profile_id}] Error scrolling to first post: {e}")
-            return False
-
-    def process_reply_comments(self, profile_id, post_element, settings, previously_replied_users=None):
-        """
-        Special mode: Click 'View more answers', scan comments, check keywords, and reply.
-        Returns: (replies_made_count, new_replied_user_ids_list, comment_contents_list)
-        comment_contents_list: List of dicts with {'user_id': str, 'comment_text': str}
-        """
-        import re 
-        driver = self.drivers.get(profile_id)
-        if not driver: return 0, [], []
-        
-        raw_keywords = settings.get("keywords", "")
-        if isinstance(raw_keywords, list):
-            keywords = raw_keywords
-        else:
-            keywords = raw_keywords.splitlines()
-
-        raw_responses = settings.get("responses", "")
-        if isinstance(raw_responses, list):
-            responses = raw_responses
-        else:
-            responses = raw_responses.splitlines()
-
-        limit = settings.get("limit", 5) # Replies per post
-        
-        replies_made = 0
-        new_replied_users = []
-        comment_contents = []  # Store comment content for history
-        if previously_replied_users is None:
-            previously_replied_users = set()
-
-        # Clean inputs
-        keywords = [k.strip().lower() for k in keywords if k.strip()]
-        responses = [r.strip() for r in responses if r.strip()]
-        
-        if not keywords or not responses:
-            print(f"[{profile_id}] No keywords or responses loaded.")
-            return 0, [], []
-            
-        print(f"[{profile_id}] Search Keywords: {keywords}")
-
-        try:
-            # 1. Check for 'View more answers' or 'View more comments'
-            # Look for English and Vietnamese variations
-            expand_xpaths = [
-                ".//span[text()='View more answers']", 
-                ".//span[contains(text(), 'View more comments')]",
-                ".//span[contains(text(), 'Xem thêm bình luận')]",
-            ]
-            
-            clicked_expand = False
-            expand_button = None
-            
-            # Scroll post into view first
+            # 1. Scroll current post to view center to ensure visibility
             driver.execute_script("arguments[0].scrollIntoView({block: 'center', inline: 'nearest'});", post_element)
-            time.sleep(1)
-            
-            # Find expand button - refresh post_element to avoid stale reference
-            for xp in expand_xpaths:
-                try:
-                    # Re-find post_element to avoid stale reference
-                    post_element = driver.execute_script("return arguments[0];", post_element)
-                    btns = post_element.find_elements(By.XPATH, xp)
-                    if btns and btns[0].is_displayed():
-                        expand_button = btns[0]
-                        print(f"[{profile_id}] Found expand button ({xp}). Clicking...")
-                        break
-                except Exception as e:
-                    continue
-            
-            # If no expand button found, skip this post
-            if not expand_button:
-                print(f"[{profile_id}] No 'View more answers' button found. Skipping this post.")
-                return 0, [], []
-            
-            # Click the expand button
-            try:
-                driver.execute_script("arguments[0].scrollIntoView({block: 'center', inline: 'nearest'});", expand_button)
-                time.sleep(0.5)
-                try:
-                    expand_button.click()
-                except:
-                    driver.execute_script("arguments[0].click();", expand_button)
-                clicked_expand = True
-            except Exception as e:
-                print(f"[{profile_id}] Error clicking expand: {e}")
-                return 0, [], []
-            
-            # Wait longer after clicking before scanning comments
-            print(f"[{profile_id}] Waiting 5 seconds after clicking 'View more answers'...")
-            time.sleep(5)
-            
-            # 2. Modal interaction OR Inline comments
-            modal_dialog = None
-            parent_container = None # Container to search comments in
-            
-            # Check if modal is present: //div[@role="dialog"]//div[@class='x1a2a7pz']
-            try:
-                # Wait longer for modal to fully load
-                WebDriverWait(driver, 8).until(EC.presence_of_element_located((By.XPATH, "//div[@role='dialog']")))
-                modal_dialog = driver.find_element(By.XPATH, "//div[@role='dialog']")
-                # Try to find the main content container
-                try:
-                    parent_container = modal_dialog.find_element(By.XPATH, ".//div[@class='x1a2a7pz']")
-                except:
-                    parent_container = modal_dialog
-                print(f"[{profile_id}] Modal dialog found. Processing modal.")
-            except:
-                print(f"[{profile_id}] Modal dialog not found (or timed out). Checking inline comments...")
-                parent_container = post_element
-            
-            # 3. Scroll and Scan comments - wait for comments to load
             time.sleep(2)
             
-            if modal_dialog:
-                # Scroll down in modal to load more comments
-                print(f"[{profile_id}] Finding scrollable element in modal...")
-                try:
-                    # User Identified Scroll Container: //div[@role="dialog"]//div[contains(@class, "xy5w88m")]
-                    scroll_container = driver.find_element(By.XPATH, "//div[@role='dialog']//div[contains(@class, 'xy5w88m')]")
-                    # Scroll multiple times to load comments
-                    for scroll_attempt in range(3):
-                        driver.execute_script("arguments[0].scrollTop = arguments[0].scrollHeight", scroll_container)
-                        time.sleep(1)
-                    time.sleep(2)
-                    # Page down
-                    try:
-                        scroll_container.click()
-                        from selenium.webdriver.common.action_chains import ActionChains
-                        ActionChains(driver).send_keys(Keys.PAGE_DOWN).perform()
-                        time.sleep(1)
-                    except: pass
-                except Exception as e:
-                     # Fallback global scroll
-                     try:
-                        from selenium.webdriver.common.action_chains import ActionChains
-                        for _ in range(3):
-                            ActionChains(driver).send_keys(Keys.PAGE_DOWN).perform()
-                            time.sleep(0.5)
-                     except: pass
-            else:
-                 # Inline scroll
-                 try:
-                    from selenium.webdriver.common.action_chains import ActionChains
-                    for _ in range(2):
-                        ActionChains(driver).send_keys(Keys.PAGE_DOWN).perform()
-                        time.sleep(0.5)
-                 except: pass
+            # 2. Find the input area.
+            # We search relative to the post_element first, then check global dialogs.
+            from selenium.webdriver.common.action_chains import ActionChains
             
-            # Wait a bit more for comments to render
-            time.sleep(2)
-            
-            # Try multiple strategies to find comments
-            comment_items = []
-            search_strategies = [
-                # Strategy 1: ARIA label
-                (".//div[contains(@aria-label, 'Comment') or contains(@aria-label, 'Bình luận') or contains(@aria-label, 'bình luận')]", "ARIA label"),
-                # Strategy 2: Role article
-                (".//div[@role='article']", "Role article"),
-                # Strategy 3: Comments with user links and text
-                (".//div[.//a[contains(@href, '/user/')] and .//div[@dir='auto']]", "User link + text"),
-                # Strategy 4: Comments with Reply button
-                (".//div[.//div[text()='Reply' or text()='Trả lời']]", "Has Reply button"),
-                # Strategy 5: Generic comment structure with span lang
-                (".//div[.//span[starts-with(@lang,'vi') or starts-with(@lang,'en')]]", "Has lang span"),
-                # Strategy 6: Comments in ul/li structure
-                (".//ul[.//li]//div[.//div[@dir='auto']]", "UL/LI structure"),
-                # Strategy 7: Any div with dir=auto inside modal/article
-                (".//div[@dir='auto']/ancestor::div[1]", "Dir auto ancestor"),
+            # XPaths for inline editors
+            editor_xpaths = [
+                ".//div[@role='textbox']",
+                ".//div[@data-lexical-editor='true']",
+                ".//div[@contenteditable='true']",
             ]
             
-            for xpath, strategy_name in search_strategies:
-                try:
-                    found = parent_container.find_elements(By.XPATH, xpath)
-                    if found:
-                        comment_items = found
-                        print(f"[{profile_id}] Found {len(comment_items)} comments using strategy: {strategy_name}")
-                        break
-                except Exception as e:
-                    continue
+            editors = []
+            for xpath in editor_xpaths:
+                editors = post_element.find_elements(By.XPATH, xpath)
+                if editors:
+                    break
             
-            # If still no comments, try searching in the entire modal/dialog
-            if not comment_items and modal_dialog:
-                print(f"[{profile_id}] Trying broader search in entire modal...")
-                try:
-                    # Search in entire dialog
-                    comment_items = driver.find_elements(By.XPATH, "//div[@role='dialog']//div[@role='article']")
-                    if not comment_items:
-                        comment_items = driver.find_elements(By.XPATH, "//div[@role='dialog']//div[.//div[@dir='auto']]")
-                    if comment_items:
-                        print(f"[{profile_id}] Found {len(comment_items)} comments using broader modal search")
-                except:
-                    pass
-            
-            print(f"[{profile_id}] Final result: Found {len(comment_items)} comment items.")
-            
-            # If no comments found, close modal and skip
-            if len(comment_items) == 0:
-                print(f"[{profile_id}] No comments found. Closing modal and skipping this post.")
-                return 0, [], []
-                if modal_dialog:
+            if not editors:
+                # Try clicking Comment button
+                btn_xpaths = [
+                    ".//div[@aria-label='Comment']",
+                    ".//span[text()='Comment']",
+                    ".//span[contains(text(), 'Bình luận')]",
+                     ".//div[@aria-label='Bình luận']",
+                ]
+                
+                clicked = False
+                for btn_xpath in btn_xpaths:
                     try:
-                        close_btns = driver.find_elements(By.XPATH, "//div[@role='dialog']//div[@aria-label='Close' or @aria-label='Đóng']")
-                        if close_btns:
-                            close_btns[0].click()
-                            time.sleep(1)
-                        else:
-                            # Fallback: press Escape
-                            from selenium.webdriver.common.action_chains import ActionChains
-                            ActionChains(driver).send_keys(Keys.ESCAPE).perform()
-                    except Exception as e:
-                        print(f"[{profile_id}] Error closing modal: {e}")
-                        # Fallback: press Escape
-                        try:
-                            from selenium.webdriver.common.action_chains import ActionChains
-                            ActionChains(driver).send_keys(Keys.ESCAPE).perform()
-                        except:
-                            pass
-                return 0, [], []
+                        btns = post_element.find_elements(By.XPATH, btn_xpath)
+                        if btns:
+                            driver.execute_script("arguments[0].scrollIntoView({block: 'center', inline: 'nearest'});", btns[0])
+                            time.sleep(0.5)
+                            try:
+                                btns[0].click()
+                            except:
+                                driver.execute_script("arguments[0].click();", btns[0])
+                            time.sleep(2)
+                            clicked = True
+                            break
+                    except:
+                        continue
+                
+                # Search again after click - INLINE
+                for xpath in editor_xpaths:
+                    editors = post_element.find_elements(By.XPATH, xpath)
+                    if editors:
+                        break
+                
+                # If still not found, search GLOBAL DIALOG
+                if not editors:
+                    dialog_xpaths = [
+                        "//div[@role='dialog']//div[@role='textbox']",
+                        "//div[@role='dialog']//div[@data-lexical-editor='true']",
+                        "//div[@role='dialog']//div[@contenteditable='true']"
+                    ]
+                    for d_xpath in dialog_xpaths:
+                        editors = driver.find_elements(By.XPATH, d_xpath)
+                        if editors:
+                            # Filter for visible ones
+                            editors = [e for e in editors if e.is_displayed()]
+                        if editors:
+                            break
 
-            # Iterate - use index to re-find elements and avoid stale references
-            for i in range(len(comment_items)):
-                if replies_made >= limit: break
+            if editors:
+                editor = editors[0]
                 
                 try:
-                    # Re-find comment items to avoid stale element reference
-                    try:
-                        # Re-find using the same strategies
-                        current_items = []
-                        if modal_dialog:
-                            try:
-                                modal_dialog = driver.find_element(By.XPATH, "//div[@role='dialog']")
-                                try:
-                                    container = modal_dialog.find_element(By.XPATH, ".//div[@class='x1a2a7pz']")
-                                except:
-                                    container = modal_dialog
-                            except:
-                                container = parent_container
-                        else:
-                            container = parent_container
-                        
-                        # Try the same strategies
-                        for xpath, _ in search_strategies[:3]:  # Use first 3 strategies for speed
-                            try:
-                                found = container.find_elements(By.XPATH, xpath)
-                                if found:
-                                    current_items = found
-                                    break
-                            except:
-                                continue
-                        
-                        if not current_items and modal_dialog:
-                            # Fallback to broader search
-                            try:
-                                current_items = driver.find_elements(By.XPATH, "//div[@role='dialog']//div[@role='article']")
-                            except:
-                                pass
-                        
-                        if i >= len(current_items):
-                            break
-                        item = current_items[i]
-                    except Exception as e:
-                        print(f"[{profile_id}] Error re-finding comment item {i}: {e}")
-                        continue
-                    
-                    # 4. Check Content
-                    # User XPath: .//span[starts-with(@lang,"vi") or starts-with(@lang,"en")]
-                    # Also include generic div text if lang not found?
-                    try:
-                        text_elements = item.find_elements(By.XPATH, ".//span[starts-with(@lang,'vi') or starts-with(@lang,'en')]")
-                        
-                        if not text_elements:
-                            # Fallback to getting text of the commment body div
-                            # usually a div with dir="auto" inside the item
-                            text_elements = item.find_elements(By.XPATH, ".//div[@dir='auto']")
-                        
-                        if not text_elements: 
-                             continue
-
-                        # Get original comment text (not lowercased) for history
-                        comment_text_original = text_elements[0].text
-                        comment_text = comment_text_original.lower()
-                        print(f"[{profile_id}] Checking comment text: {comment_text[:100]}...")  # Log first 100 chars
-                    except Exception as e:
-                        print(f"[{profile_id}] Error getting comment text: {e}")
-                        continue
-                    
-                    # Check Keywords - nếu text có keyword thì reply luôn
-                    matched_keyword = None
-                    for k in keywords:
-                        if k in comment_text:
-                            matched_keyword = k
-                            break
-                    
-                    if matched_keyword:
-                        print(f"[{profile_id}] ✓ Found keyword '{matched_keyword}' in comment! Text: {comment_text[:100]}...")
-                        
-                        # --- USER DEDUPLICATION ---
-                        # Attempt to find user ID link - improved extraction for various patterns
-                        user_id = None
-                        try:
-                            # Look for any link with /user/ in href inside this item
-                            # Pattern 1: Direct /user/123456
-                            # Pattern 2: /groups/.../user/123456/ (user's specific pattern)
-                            # Pattern 3: /user/123456/?__cft__=...
-                            # Try multiple XPath strategies to find user links
-                            user_links = []
-                            
-                            # Strategy 1: Direct a tag with /user/ in href
-                            user_links.extend(item.find_elements(By.XPATH, ".//a[contains(@href, '/user/')]"))
-                            
-                            # Strategy 2: Look for links in the comment author area (usually near the top)
-                            # Try to find the commenter's profile link
-                            try:
-                                author_links = item.find_elements(By.XPATH, ".//a[contains(@href, '/user/') or contains(@href, '/groups/') and contains(@href, '/user/')]")
-                                user_links.extend(author_links)
-                            except:
-                                pass
-                            
-                            # Remove duplicates while preserving order
-                            seen_hrefs = set()
-                            unique_links = []
-                            for link in user_links:
-                                try:
-                                    href = link.get_attribute("href")
-                                    if href and href not in seen_hrefs:
-                                        seen_hrefs.add(href)
-                                        unique_links.append(link)
-                                except:
-                                    continue
-                            
-                            # Extract user ID from links
-                            for link in unique_links:
-                                href = link.get_attribute("href")
-                                if href:
-                                    # Regex to extract user ID from various patterns:
-                                    # - /user/123456
-                                    # - /groups/591054007361950/user/1674588802/
-                                    # - /user/123456/?__cft__=...
-                                    match = re.search(r'/user/(\d+)', href)
-                                    if match:
-                                        user_id = match.group(1)
-                                        print(f"[{profile_id}] ✓ Extracted User ID: {user_id} from URL: {href[:100]}...")
-                                        break
-                        except Exception as e:
-                            print(f"[{profile_id}] Error extracting user ID: {e}")
-                            pass
-                        
-                        # Check if already replied to this user
-                        if user_id:
-                            if user_id in previously_replied_users or user_id in new_replied_users:
-                                print(f"[{profile_id}] ⚠ Skipping User {user_id} (Already replied).")
-                                continue
-                        else:
-                            print(f"[{profile_id}] ⚠ Warning: Could not extract User ID from comment. Proceeding anyway...")
-                        
-                        # 5. Click Reply - re-find item to avoid stale
-                        try:
-                            # Re-find reply button relative to current item
-                            reply_btns = item.find_elements(By.XPATH, ".//div[text()='Reply']")
-                            if not reply_btns:
-                                 # Try Vietnamese just in case
-                                 reply_btns = item.find_elements(By.XPATH, ".//div[text()='Trả lời']")
-                            
-                            if not reply_btns: 
-                                print(f"[{profile_id}] Reply button not found.")
-                                continue
-                            
-                            # Scroll item into view
-                            driver.execute_script("arguments[0].scrollIntoView({block: 'center', inline: 'nearest'});", reply_btns[0])
-                            time.sleep(1)
-                            reply_btns[0].click()
-                            print(f"[{profile_id}] Clicked Reply.")
-                            time.sleep(2) # Wait for input box to appear
-                        except Exception as e:
-                            print(f"[{profile_id}] Error clicking Reply button: {e}")
-                            continue
-                        
-                        # 6. Find Input and Type - search in modal/container, not item (item might be stale)
-                        try:
-                            # Search for input in the modal/container context
-                            if modal_dialog:
-                                lexical_spans = driver.find_elements(By.XPATH, "//div[@role='dialog']//span[@data-lexical-text='true']")
-                            else:
-                                lexical_spans = parent_container.find_elements(By.XPATH, ".//span[@data-lexical-text='true']")
-                            
-                            target_input = None
-                            
-                            if len(lexical_spans) >= 2:
-                                target_input = lexical_spans[1] # The second one
-                            elif len(lexical_spans) == 1:
-                                target_input = lexical_spans[0] # Fallback
-                                
-                            if target_input:
-                                reply_text = random.choice(responses)
-                                print(f"[{profile_id}] typing reply...")
-                                
-                                try:
-                                    target_input.click()
-                                except:
-                                    driver.execute_script("arguments[0].click();", target_input)
-                                
-                                time.sleep(1)
-                                
-                                # Send keys to active element (the editor)
-                                active_elem = driver.switch_to.active_element
-                                try:
-                                    active_elem.send_keys(" " + reply_text)
-                                    time.sleep(0.5)
-                                    active_elem.send_keys(Keys.ENTER)
-                                    
-                                    replies_made += 1
-                                    if user_id:
-                                        new_replied_users.append(user_id)
-                                        print(f"[{profile_id}] ✓ Saved User ID {user_id} to replied list")
-                                    else:
-                                        print(f"[{profile_id}] ⚠ Warning: No User ID to save for this reply")
-                                    
-                                    # Save comment content for history
-                                    comment_contents.append({
-                                        'user_id': user_id or 'unknown',
-                                        'comment_text': comment_text_original
-                                    })
-                                        
-                                    print(f"[{profile_id}] ✓ Replied successfully: {reply_text}")
-                                    time.sleep(random.uniform(3, 5))
-                                except Exception as e:
-                                    print(f"[{profile_id}] Error sending keys: {e}")
-                            else:
-                                print(f"[{profile_id}] Input span not found (found {len(lexical_spans)} spans)")
-                        except Exception as e:
-                            print(f"[{profile_id}] Error finding input: {e}")
-
+                    driver.execute_script("arguments[0].scrollIntoView({block: 'center', inline: 'nearest'});", editor)
+                    time.sleep(1)
                 except Exception as e:
-                    print(f"[{profile_id}] Error replying to comment {i}: {e}")
-                    continue
-            
-            # Close modal after processing
-            if modal_dialog:
+                    pass
+                
                 try:
-                    print(f"[{profile_id}] Processing complete. Closing modal.")
-                    close_btns = driver.find_elements(By.XPATH, "//div[@role='dialog']//div[@aria-label='Close' or @aria-label='Đóng']")
-                    if close_btns:
-                        close_btns[0].click()
-                        time.sleep(1)
-                    else:
-                        # Fallback: press Escape
-                        from selenium.webdriver.common.action_chains import ActionChains
-                        ActionChains(driver).send_keys(Keys.ESCAPE).perform()
-                        time.sleep(1)
+                    driver.execute_script("arguments[0].click(); arguments[0].focus();", editor)
+                    time.sleep(1)
                 except Exception as e:
-                    print(f"[{profile_id}] Error closing modal: {e}")
-                    # Fallback: press Escape
                     try:
-                        from selenium.webdriver.common.action_chains import ActionChains
-                        ActionChains(driver).send_keys(Keys.ESCAPE).perform()
-                        time.sleep(1)
+                        editor.click()
                     except:
                         pass
                 
+                try:
+                    editor.send_keys(comment_text)
+                    time.sleep(1)
+                except Exception as e:
+                    # Try ActionChains as fallback
+                    try:
+                        actions = ActionChains(driver)
+                        actions.send_keys(comment_text).perform()
+                    except Exception as e2:
+                        return False
+                
+                try:
+                    editor.send_keys(Keys.ENTER)
+                    time.sleep(1)
+                except Exception as e:
+                    try:
+                        actions = ActionChains(driver)
+                        actions.send_keys(Keys.ENTER).perform()
+                    except Exception as e2:
+                        return False
+                
+                time.sleep(random.uniform(2, 4))
+                return True
+            else:
+                print(f"[{profile_id}] Could not find comment editor.")
+                return False
+
         except Exception as e:
-            print(f"Error in process_reply_comments: {e}")
-            
-        return replies_made, new_replied_users, comment_contents
+            print(f"Error commenting: {e}")
+            return False
