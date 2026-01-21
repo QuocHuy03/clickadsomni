@@ -1,4 +1,7 @@
 from selenium import webdriver
+import requests
+import json
+import shutil
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support.ui import WebDriverWait
@@ -31,8 +34,130 @@ class BrowserManager:
         self.proxies = {} # map profile_id -> ProxyBridge instance
         # Adjust profile path to be relative to the running script (root) or absolute
         self.base_profile_dir = os.path.join(os.getcwd(), 'profiles')
+        self.go_browser_dir = os.path.join(os.getcwd(), 'go-browser')
+        self.profiles_individual_dir = os.path.join(os.getcwd(), 'profiles_individual')
+        self.zero_profile_path = os.path.join(self.go_browser_dir, 'zero_profile')
+        self.chrome_exe_path = os.path.join(self.go_browser_dir, 'chrome.exe')
+        
         if not os.path.exists(self.base_profile_dir):
             os.makedirs(self.base_profile_dir)
+
+    def fetch_ip_info(self, proxy=None):
+        """Fetch IP info (timezone, geo) using specific proxy."""
+        try:
+            proxies = {}
+            if proxy:
+                proxies = {'http': f'http://{proxy}', 'https': f'http://{proxy}'}
+            
+            # Using http://ip-api.com/json (non-SSL often easier with proxies, or use ipapi.co)
+            # ip-api.com returns 'timezone', 'lat', 'lon'
+            resp = requests.get("http://ip-api.com/json", proxies=proxies, timeout=10)
+            if resp.status_code == 200:
+                return resp.json()
+        except Exception as e:
+            print(f"Error fetching IP info: {e}")
+        return None
+
+    def get_fingerprint(self, profile_id):
+        """Load consistent fingerprint from profiles_individual."""
+        try:
+            if not os.path.exists(self.profiles_individual_dir):
+                return None
+            
+            files = [f for f in os.listdir(self.profiles_individual_dir) if f.endswith('.json')]
+            if not files:
+                return None
+                
+            files.sort() # Ensure deterministic order
+            
+            # Select file based on profile_id (numeric part)
+            # Ensure profile_id is int-convertible, else hash it
+            try:
+                idx = int(profile_id)
+            except:
+                idx = hash(str(profile_id))
+            
+            selected_file = files[abs(idx) % len(files)]
+            path = os.path.join(self.profiles_individual_dir, selected_file)
+            
+            with open(path, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except Exception as e:
+            print(f"[{profile_id}] Error loading fingerprint: {e}")
+            return None
+
+    def prepare_profile(self, profile_id, proxy=None, user_agent=None, timezone_id=None, lat=None, lon=None):
+        """Copy zero_profile and inject preferences."""
+        profile_path = os.path.join(self.base_profile_dir, f'profile_{profile_id}')
+        
+        # 1. Copy zero_profile if not exists (or could overwrite if we want fresh every time)
+        # For this refactor, let's ensure it exists. If specific cleanup needed, can do later.
+        if not os.path.exists(profile_path):
+            if os.path.exists(self.zero_profile_path):
+                print(f"[{profile_id}] Copying zero_profile...")
+                shutil.copytree(self.zero_profile_path, profile_path)
+            else:
+                print(f"[{profile_id}] Error: zero_profile not found at {self.zero_profile_path}")
+                os.makedirs(profile_path) # Fallback
+
+        # 2. Modify Preferences
+        prefs_file = os.path.join(profile_path, 'Default', 'Preferences')
+        if not os.path.exists(prefs_file):
+            # Try just 'Preferences' if Default doesn't exist yet (rare for zero_profile)
+            pass
+        
+        try:
+            if os.path.exists(prefs_file):
+                with open(prefs_file, 'r', encoding='utf-8') as f:
+                    prefs = json.load(f)
+            else:
+                prefs = {}
+            
+            # Ensure keys
+            if 'gologin' not in prefs: prefs['gologin'] = {}
+            
+            # Inject Proxy
+            if proxy:
+                # Go-Browser format often accepts "server": "http://user:pass@host:port" for gologin.proxy
+                # Our proxy input is "host:port" or "host:port:user:pass"
+                # Need to parse and format
+                parts = proxy.split(':')
+                formatted_proxy = ""
+                if len(parts) == 2:
+                    formatted_proxy = f"http://{proxy}"
+                elif len(parts) == 4:
+                    formatted_proxy = f"http://{parts[2]}:{parts[3]}@{parts[0]}:{parts[1]}"
+                
+                if formatted_proxy:
+                    prefs['gologin']['proxy'] = {
+                        "mode": "fixed_servers",
+                        "server": formatted_proxy
+                    }
+                    # Also set standard proxy (optional, but Go-Browser uses gologin.proxy)
+                    # prefs['proxy'] = {"mode": "fixed_servers", "server": formatted_proxy} # Careful with auth here
+            
+            # Inject Timezone
+            if timezone_id:
+                prefs['gologin']['timezone'] = {"id": timezone_id, "fill_on_start": True}
+                
+            # Inject Geo
+            if lat is not None and lon is not None:
+                prefs['gologin']['geoLocation'] = {
+                     "latitude": lat, "longitude": lon, "accuracy": 100, "mode": "manual"
+                }
+
+            # Inject UA
+            if user_agent:
+                 prefs['gologin']['userAgent'] = user_agent
+
+            # Save
+            with open(prefs_file, 'w', encoding='utf-8') as f:
+                json.dump(prefs, f, indent=2)
+                
+            return True
+        except Exception as e:
+            print(f"[{profile_id}] Error preparing profile prefs: {e}")
+            return False
 
     def start_browser(self, profile_id, proxy=None, cookie=None, window_args=None):
         """
@@ -42,56 +167,102 @@ class BrowserManager:
         if profile_id in self.drivers:
             return True, "Already Running"
 
+        # 1. Fetch IP Info (for Timezone/Geo injection)
+        print(f"[{profile_id}] Fetching IP Info...")
+        ip_info = self.fetch_ip_info(proxy)
+        timezone = ip_info.get('timezone') if ip_info else None
+        lat = ip_info.get('lat') if ip_info else None
+        lon = ip_info.get('lon') if ip_info else None
+        
+        # 2. Key Step: Load Individual Fingerprint (Desktop) OR Random Mobile UA
+        selected_ua = None
+        is_mobile = False
+        scale = 1.0
+        
+        if window_args:
+             scale = window_args.get('scale', 1.0)
+             is_mobile = window_args.get('is_mobile', False)
+        
+        # Load Fingerprint from file (for Desktop details mostly)
+        fingerprint = self.get_fingerprint(profile_id)
+        if fingerprint:
+            # If we are NOT mobile, use the UA from the file
+            if not is_mobile:
+                selected_ua = fingerprint.get('navigator', {}).get('userAgent')
+                print(f"[{profile_id}] Using Fingerprint UA: {selected_ua}")
+                
+                # Check for resolution in fingerprint
+                res = fingerprint.get('navigator', {}).get('resolution')
+                if res and 'x' in res:
+                    try:
+                        w, h = map(int, res.split('x'))
+                        if window_args is None: window_args = {}
+                        # Only override if not set by window_args logic (optional, but requested to use params)
+                        # We'll trust user table/MainWindow settings for window SIZE (view), 
+                        # but maybe we should match it? 
+                        # User usually sets window size in UI for *viewing*. The *fingerprint* resolution is implicit.
+                        pass 
+                    except:
+                        pass
+        
+        # If Mobile Mode is ON, overriding UA with Mobile One
+        if is_mobile:
+            selected_ua = random.choice(self.MOBILE_USER_AGENTS)
+            print(f"[{profile_id}] Using Mobile UA: {selected_ua}")
+
+        # 3. Prepare Profile (Copy & Inject)
+        self.prepare_profile(profile_id, proxy, selected_ua, timezone, lat, lon)
+
+        # 4. Launch Options
         options = webdriver.ChromeOptions()
+        options.binary_location = self.chrome_exe_path
+        
         profile_path = os.path.join(self.base_profile_dir, f'profile_{profile_id}')
         options.add_argument(f"user-data-dir={profile_path}")
+        
+        # Go-Browser specific flags
+        options.add_argument("--restore-last-session")
+        options.add_argument("--font-masking-mode=2")
+        options.add_argument("--no-first-run")
+        options.add_argument("--no-default-browser-check")
         options.add_argument("--disable-infobars")
         options.add_argument("--disable-notifications")
         
-        # Proxy Setup
-        if proxy:
-            parts = proxy.split(':')
-            if len(parts) == 4:
-                # Auth proxy: host:port:user:pass -> Use Local Bridge
-                print(f"[{profile_id}] Starting Proxy Bridge for {parts[0]}...")
-                bridge = ProxyBridge(proxy)
-                if bridge.start():
-                    self.proxies[profile_id] = bridge
-                    local_proxy = f"127.0.0.1:{bridge.port}"
-                    options.add_argument(f'--proxy-server={local_proxy}')
-                else:
-                    return False, "Failed to start local proxy bridge"
-            else:
-                # Normal proxy: host:port (no auth)
-                options.add_argument(f'--proxy-server={proxy}')
+        if timezone:
+             options.add_argument(f"--timezone={timezone}")
 
-        if window_args:
-             scale = window_args.get('scale', 1.0)
+        if scale != 1.0:
              options.add_argument(f"--force-device-scale-factor={scale}")
-             
-             if window_args.get('is_mobile', False):
-                # Pick a random mobile user agent
-                random_ua = random.choice(self.MOBILE_USER_AGENTS)
-                print(f"[{profile_id}] Using Mobile UA: {random_ua}")
-                
-                mobile_emulation = {
-                    "deviceMetrics": { "width": 412, "height": 915, "pixelRatio": 3.0 },
-                    "userAgent": random_ua
-                }
-                options.add_experimental_option("mobileEmulation", mobile_emulation)
-                options.add_argument(f'--user-agent="{random_ua}"')
 
+        if is_mobile and selected_ua:
+            # For Go-Browser/Chrome, simply setting UA might be enough if passed in prefs,
+            # but for mobile view dimensions we still need mobileEmulation or similar?
+            # Go-Browser usually handles UA via prefs, but metrics might need flag or CDP.
+            # Let's keep mobileEmulation for Metrics (Resolution)
+            mobile_emulation = {
+                "deviceMetrics": { "width": 412, "height": 915, "pixelRatio": 3.0 },
+                "userAgent": selected_ua # Redundant if in prefs but safe
+            }
+            options.add_experimental_option("mobileEmulation", mobile_emulation)
 
-        # Anti-detect measures
+        # Anti-detect measures (Standard)
         options.add_argument("--disable-blink-features=AutomationControlled")
         options.add_experimental_option("excludeSwitches", ["enable-automation"])
         options.add_experimental_option('useAutomationExtension', False)
 
         try:
+            # We don't need 'webdriver_manager' since we use specific binary
+            # We just need a driver compatible with the binary version.
+            # Usually standard chromedriver works if version matches.
+            # Only issue: if chrome.exe is very modified/old.
+            # Assuming widely compatible or user has chromedriver in path?
+            # Actually Go-Browser usually comes with its own chromedriver or works with standard.
+            # Let's try standard.
+            
             driver = webdriver.Chrome(options=options)
             self.drivers[profile_id] = driver
             
-            # Additional script to hide webdriver property
+            # Hide webdriver property (just in case)
             driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {
                 "source": """
                     Object.defineProperty(navigator, 'webdriver', {
@@ -100,84 +271,22 @@ class BrowserManager:
                 """
             })
             
-            
-            # Smart Grid Positioning
+            # Position Window
             if window_args:
                 self.position_window(driver, int(profile_id), window_args)
-            else:
-                driver.maximize_window()
-            
-            # --- IP-Based Timezone & Geolocation Override ---
-            try:
-                self.configure_timezone_geo(driver)
-            except Exception as e:
-                print(f"[{profile_id}] Failed to configure Timezone/Geo: {e}")
-            # ---------------------------------------------
             
             # Cookie Injection
             if cookie:
                 try:
-                    # Injects cookies if possible, might require domain matching
+                    # Injects cookies if possible
                     if self.inject_cookies(driver, cookie):
-                        driver.refresh() # Refresh to apply
+                        driver.refresh()
                 except Exception as e:
                     print(f"Cookie injection error: {e}")
 
-            # driver.get("https://www.facebook.com") # Removed as per request
             return True, "Browser Started"
         except Exception as e:
-            # Cleanup proxy if browser failed
-            if profile_id in self.proxies:
-                self.proxies[profile_id].stop()
-                del self.proxies[profile_id]
             return False, str(e)
-
-    def configure_timezone_geo(self, driver):
-        """
-        Fetches IP info and overrides Timezone and Geolocation via CDP.
-        """
-        print("Fetching IP info for Timezone/Geo override...")
-        try:
-            # Use a specialized service or just execute fetch in browser context
-            # Executing in browser ensures we use the proxy
-            
-            # 1. Fetch IP Info
-            # We use ip-api.com (non-SSL) because it's easy to parse. web-drivers sometimes block mixed content, 
-            # so ideally use https. ipapi.co/json/ is https.
-            
-            # Using execute_async_script for fetch
-            ip_info = driver.execute_script("""
-                var callback = arguments[arguments.length - 1];
-                var xhr = new XMLHttpRequest();
-                xhr.open('GET', 'http://ip-api.com/json', false); // Synchronous
-                xhr.send();
-                return JSON.parse(xhr.responseText);
-            """)
-            
-            if ip_info and 'status' in ip_info and ip_info['status'] == 'success':
-                lat = ip_info.get('lat')
-                lon = ip_info.get('lon')
-                timezone_id = ip_info.get('timezone')
-                
-                print(f"IP Info: {ip_info.get('query')} -> {timezone_id} ({lat}, {lon})")
-                
-                if timezone_id:
-                    driver.execute_cdp_cmd("Emulation.setTimezoneOverride", {
-                        "timezoneId": timezone_id
-                    })
-                    
-                if lat is not None and lon is not None:
-                    driver.execute_cdp_cmd("Emulation.setGeolocationOverride", {
-                        "latitude": lat,
-                        "longitude": lon,
-                        "accuracy": 100
-                    })
-            else:
-                print("Failed to fetch valid IP info.")
-                
-        except Exception as e:
-            print(f"Error in configure_timezone_geo: {e}")
-            # Non-critical, just log
 
 
     def inject_cookies(self, driver, cookie_str):
