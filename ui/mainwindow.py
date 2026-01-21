@@ -4,7 +4,8 @@ from PyQt5.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                              QSpinBox, QDoubleSpinBox, QCheckBox, QTabWidget, QComboBox,
                              QTimeEdit)
 from PyQt5.QtCore import pyqtSlot, Qt, QTimer
-from core.worker import AutomationWorker
+
+from core.click_ads_worker import ClickAdsWorker
 import datetime
 import json
 import os
@@ -13,7 +14,7 @@ import time
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Facebook Comment Bài Viết Tool V2.0 - @huyit32")
+        self.setWindowTitle("Click Ads Tool - @huyit32")
         self.resize(1200, 700)
         
         # Load state
@@ -23,24 +24,17 @@ class MainWindow(QMainWindow):
         self.profile_cookies = data.get("cookies", {}) # Load cookies
         self.profile_count = data.get("count", 5)
         self.profile_settings = data.get("settings", {"width": 500, "height": 600, "scale": 0.7, "is_mobile": False})
-        self.group_list_data = data.get("groups", "") # Global groups
-        self.profile_groups_data = data.get("profile_groups", {}) # Per-profile groups
-        self.comment_list_data = data.get("fallback_comments", "") # Global fallback
-        self.profile_comments_data = data.get("profile_comments", {})
-        self.keyword_list_data = data.get("filtering_keywords", "") # Global keywords
-        self.profile_keywords_data = data.get("profile_keywords", {})
+        self.click_ads_data = data.get("click_ads_data", "")
+        self.click_ads_settings = data.get("click_ads_settings", {"device_type": "PC", "scroll_duration": 10})
+        
         self.ui_lang = data.get("ui_lang", "English")
         self.name_lang = data.get("name_lang", "English")
-        self.daily_limit_data = data.get("daily_limit", 20)
-        self.comment_limit_data = data.get("comment_limit", 1)
-        self.delay_range_data = data.get("delay_range", [30, 60])
-        self.analyze_prompt_data = data.get("analyze_prompt", "")
-        self.profile_analyze_prompts_data = data.get("profile_analyze_prompts", {})
         self.schedule_enabled = data.get("schedule_enabled", False)
         self.schedule_time = data.get("schedule_time", "09:00")
         self.schedule_daily = data.get("schedule_daily", True)
         self.schedule_last_run = data.get("schedule_last_run", None)
-        
+
+
         # Central Widget
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
@@ -56,6 +50,11 @@ class MainWindow(QMainWindow):
         
         # Global Controls (Start/Stop/Add)
         control_layout = QHBoxLayout()
+        
+
+        
+        control_layout.addStretch() # Spacer
+        
         self.start_all_btn = QPushButton("Start All")
         self.start_all_btn.setStyleSheet("background-color: #4CAF50; color: white; font-weight: bold; padding: 10px;")
         self.start_all_btn.clicked.connect(self.start_all_workers)
@@ -95,139 +94,57 @@ class MainWindow(QMainWindow):
         
         self.tabs.addTab(self.dashboard_tab, "Dashboard")
         
-        # ================== TAB 2: GROUPS ==================
-        self.groups_tab = QWidget()
-        groups_layout = QVBoxLayout(self.groups_tab)
-        
-        # Group selection header
-        header_layout = QHBoxLayout()
-        self.groups_label = QLabel("Facebook Groups (one per line):")
-        header_layout.addWidget(self.groups_label)
-        header_layout.addStretch()
-        
-        self.profile_selector_label = QLabel("Select Profile:")
-        header_layout.addWidget(self.profile_selector_label)
-        self.group_profile_selector = QComboBox()
-        self.group_profile_selector.addItem("Global / Tất cả", "global")
-        for i in range(1, self.profile_count + 1):
-            name = self.profile_names.get(str(i), f"Profile {i}")
-            self.group_profile_selector.addItem(f"[{i}] {name}", str(i))
-        self.group_profile_selector.currentIndexChanged.connect(self.on_group_profile_changed)
-        header_layout.addWidget(self.group_profile_selector)
-        groups_layout.addLayout(header_layout)
-        
-        self.group_input = QTextEdit()
-        self.group_input.setPlaceholderText("https://www.facebook.com/groups/feed/\nhttps://www.facebook.com/groups/123456")
-        self.group_input.setText(self.group_list_data)
-        groups_layout.addWidget(self.group_input)
-        
-        self.save_groups_btn = QPushButton("Save Groups")
-        self.save_groups_btn.clicked.connect(self.save_groups)
-        groups_layout.addWidget(self.save_groups_btn)
-        
-        self.tabs.addTab(self.groups_tab, "Groups List")
 
-        # ================== TAB 3: COMMENTS (Fallback) ==================
-        self.comments_tab = QWidget()
-        comments_layout = QVBoxLayout(self.comments_tab)
-        
-        # Profile Selector for Comments
-        comment_header_layout = QHBoxLayout()
-        self.comment_profile_label = QLabel("Select Profile / Chọn Profile:")
-        comment_header_layout.addWidget(self.comment_profile_label)
-        self.comment_profile_selector = QComboBox()
-        self.comment_profile_selector.addItem("Global / Tất cả", "global")
-        for i in range(1, self.profile_count + 1):
-            name = self.profile_names.get(str(i), f"Profile {i}")
-            self.comment_profile_selector.addItem(f"[{i}] {name}", str(i))
-        self.comment_profile_selector.currentIndexChanged.connect(self.on_comment_profile_changed)
-        comment_header_layout.addWidget(self.comment_profile_selector)
-        comment_header_layout.addStretch()
-        comments_layout.addLayout(comment_header_layout)
 
-        self.keyword_label = QLabel("Filtering Keywords (post MUST contain one of these to comment, empty = all):")
-        comments_layout.addWidget(self.keyword_label)
-        self.keyword_input = QTextEdit()
-        self.keyword_input.setPlaceholderText("mua\nbán\ncần tìm\n(Leave empty to process all posts)")
-        self.keyword_input.setFixedHeight(100)
-        self.keyword_input.setText(self.keyword_list_data)
-        comments_layout.addWidget(self.keyword_input)
 
-        self.fallback_label = QLabel("Fallback Comments (one per line, used if AI ignores):")
-        comments_layout.addWidget(self.fallback_label)
-        self.comment_input = QTextEdit()
-        self.comment_input.setPlaceholderText("Tuyệt vời\nInobx mình nhé\nXin giá")
-        self.comment_input.setText(self.comment_list_data)
-        comments_layout.addWidget(self.comment_input)
+        
+        # ================== TAB: CLICK ADS ==================
+        self.click_ads_tab = QWidget()
+        click_ads_layout = QVBoxLayout(self.click_ads_tab)
+        
+        # Input Area
+        self.click_ads_label = QLabel("Keywords | Domain (e.g., diệt mối|https://ok.com):")
+        click_ads_layout.addWidget(self.click_ads_label)
+        
+        self.click_ads_input = QTextEdit()
+        self.click_ads_input.setPlaceholderText("keyword|https://domain.com\nkeyword2|https://domain2.com")
+        self.click_ads_input.setText(self.click_ads_data)
+        click_ads_layout.addWidget(self.click_ads_input)
+        
+        # Settings
+        click_settings_group = QGroupBox("Click Ads Settings")
+        click_settings_layout = QHBoxLayout()
+        
+        self.device_type_label = QLabel("Device Type:")
+        click_settings_layout.addWidget(self.device_type_label)
+        self.device_type_combo = QComboBox()
+        self.device_type_combo.addItems(["PC", "Mobile"])
+        self.device_type_combo.setCurrentText(self.click_ads_settings.get("device_type", "PC"))
+        click_settings_layout.addWidget(self.device_type_combo)
+        
+        self.scroll_duration_label = QLabel("Scroll Duration (s) / Thời gian lướt:")
+        click_settings_layout.addWidget(self.scroll_duration_label)
+        self.scroll_duration_spin = QSpinBox()
+        self.scroll_duration_spin.setRange(5, 300)
+        self.scroll_duration_spin.setValue(self.click_ads_settings.get("scroll_duration", 10))
+        click_settings_layout.addWidget(self.scroll_duration_spin)
+        
+        click_settings_group.setLayout(click_settings_layout)
+        click_ads_layout.addWidget(click_settings_group)
+        
+        self.save_click_ads_btn = QPushButton("Save Click Ads Settings")
+        self.save_click_ads_btn.clicked.connect(self.save_click_ads_settings)
+        click_ads_layout.addWidget(self.save_click_ads_btn)
+        
+        self.tabs.addTab(self.click_ads_tab, "Click Ads")
 
-        # AI Prompts
-        self.analyze_prompt_label = QLabel("AI Analysis Prompt (Use {post_text}):")
-        comments_layout.addWidget(self.analyze_prompt_label)
-        self.analyze_prompt_input = QTextEdit()
-        self.analyze_prompt_input.setPlaceholderText("Leave empty for default")
-        self.analyze_prompt_input.setFixedHeight(80)
-        self.analyze_prompt_input.setText(self.analyze_prompt_data)
-        comments_layout.addWidget(self.analyze_prompt_input)
-        
-        self.save_comments_btn = QPushButton("Save Comments & Prompts")
-        self.save_comments_btn.clicked.connect(self.save_comments)
-        comments_layout.addWidget(self.save_comments_btn)
-        
-        self.tabs.addTab(self.comments_tab, "Comments")
+
 
         # ================== TAB 4: SETTINGS ==================
         self.settings_tab = QWidget()
         settings_tab_layout = QVBoxLayout(self.settings_tab)
         
-        # API Key
-        self.key_group = QGroupBox("Gemini API")
-        key_layout = QVBoxLayout()
-        self.api_key_label = QLabel("API Key:")
-        key_layout.addWidget(self.api_key_label)
-        self.api_key_input = QLineEdit()
-        self.api_key_input.setEchoMode(QLineEdit.Password)
-        key_layout.addWidget(self.api_key_input)
-        self.key_group.setLayout(key_layout)
-        settings_tab_layout.addWidget(self.key_group)
 
-        # Behavioral Settings (Daily limit, delays)
-        self.behavior_group = QGroupBox("Behavior Settings")
-        behavior_layout = QVBoxLayout()
-        
-        limit_layout = QHBoxLayout()
-        self.daily_limit_label = QLabel("Daily Comment Limit:")
-        limit_layout.addWidget(self.daily_limit_label)
-        self.daily_limit_spin = QSpinBox()
-        self.daily_limit_spin.setRange(1, 1000)
-        self.daily_limit_spin.setValue(self.daily_limit_data)
-        limit_layout.addWidget(self.daily_limit_spin)
-
-        self.comment_limit_label = QLabel("Comments per Post:")
-        limit_layout.addWidget(self.comment_limit_label)
-        self.comment_limit_spin = QSpinBox()
-        self.comment_limit_spin.setRange(1, 10)
-        self.comment_limit_spin.setValue(self.comment_limit_data)
-        limit_layout.addWidget(self.comment_limit_spin)
-        behavior_layout.addLayout(limit_layout)
-
-        delay_layout = QHBoxLayout()
-        self.delay_min_label = QLabel("Delay Min (s):")
-        delay_layout.addWidget(self.delay_min_label)
-        self.delay_min_spin = QSpinBox()
-        self.delay_min_spin.setRange(1, 3600)
-        self.delay_min_spin.setValue(self.delay_range_data[0])
-        delay_layout.addWidget(self.delay_min_spin)
-
-        self.delay_max_label = QLabel("Delay Max (s):")
-        delay_layout.addWidget(self.delay_max_label)
-        self.delay_max_spin = QSpinBox()
-        self.delay_max_spin.setRange(1, 3600)
-        self.delay_max_spin.setValue(self.delay_range_data[1])
-        delay_layout.addWidget(self.delay_max_spin)
-        behavior_layout.addLayout(delay_layout)
-        
-        self.behavior_group.setLayout(behavior_layout)
-        settings_tab_layout.addWidget(self.behavior_group)
 
         # Window Settings
         self.win_group = QGroupBox("Browser Window")
@@ -335,46 +252,7 @@ class MainWindow(QMainWindow):
         settings_tab_layout.addStretch()
         self.tabs.addTab(self.settings_tab, "Settings")
         
-        # ================== TAB 5: HISTORY / LỊCH SỬ ==================
-        self.history_tab = QWidget()
-        history_layout = QVBoxLayout(self.history_tab)
-        
-        # Controls
-        hist_controls = QHBoxLayout()
-        
-        self.history_filter_label = QLabel("Filter Profile:")
-        hist_controls.addWidget(self.history_filter_label)
-        
-        self.history_profile_filter = QComboBox()
-        self.history_profile_filter.addItem("All / Tất cả", "all")
-        # Items for filter will be updated when loading UI or on show, 
-        # but for simplicity let's populate them now or in load_history_ui
-        self.history_profile_filter.currentIndexChanged.connect(self.load_history_ui)
-        hist_controls.addWidget(self.history_profile_filter)
 
-        self.refresh_hist_btn = QPushButton("Refresh History / Tải lại")
-        self.refresh_hist_btn.clicked.connect(self.load_history_ui)
-        hist_controls.addWidget(self.refresh_hist_btn)
-        
-        self.clear_hist_btn = QPushButton("Clear History / Xóa lịch sử")
-        self.clear_hist_btn.setStyleSheet("background-color: #f44336; color: white;")
-        self.clear_hist_btn.clicked.connect(self.clear_history_data)
-        hist_controls.addWidget(self.clear_hist_btn)
-        
-        hist_controls.addStretch()
-        history_layout.addLayout(hist_controls)
-        
-        # History Table
-        self.hist_table = QTableWidget()
-        self.hist_table.setColumnCount(4)
-        self.hist_table.setHorizontalHeaderLabels(["Profile ID", "Post ID", "Link Posts", "Timestamp / Thời gian"])
-        self.hist_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        self.hist_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        self.hist_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
-        self.hist_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
-        history_layout.addWidget(self.hist_table)
-        
-        self.tabs.addTab(self.history_tab, "History")
         
         # ================== TAB 6: HELP / HƯỚNG DẪN ==================
         self.help_tab = QWidget()
@@ -401,14 +279,7 @@ class MainWindow(QMainWindow):
         self.schedule_timer.timeout.connect(self.check_schedule)
         self.schedule_timer.start(60000)  # Check every minute
         
-        # History Auto-Refresh Timer
-        self.last_history_mtime = 0
-        self.history_timer = QTimer()
-        self.history_timer.timeout.connect(self.check_history_update)
-        self.history_timer.start(2000) # Check every 2 seconds
-        
-        # Connect Table Double Click
-        self.hist_table.cellDoubleClicked.connect(self.on_history_cell_double_clicked)
+
         
         self.update_ui_text()
         self.update_schedule_status()
@@ -436,27 +307,17 @@ class MainWindow(QMainWindow):
                 "count": self.profile_count,
                 "proxies": self.profile_proxies,
                 "cookies": self.profile_cookies,
-                "groups": self.group_list_data, # Global groups
-                "profile_groups": self.profile_groups_data, # Per-profile groups
-                "fallback_comments": self.comment_list_data,
-                "profile_comments": self.profile_comments_data,
-                "filtering_keywords": self.keyword_list_data,
-                "profile_keywords": self.profile_keywords_data,
-                "analyze_prompt": self.analyze_prompt_data,
-                "profile_analyze_prompts": self.profile_analyze_prompts_data,
-                "daily_limit": self.daily_limit_spin.value(),
-                "comment_limit": self.comment_limit_spin.value(),
-                "delay_range": [self.delay_min_spin.value(), self.delay_max_spin.value()],
                 "ui_lang": getattr(self, "ui_lang", "English"),
                 "name_lang": getattr(self, "name_lang", "English"),
                 "schedule_enabled": self.schedule_enable_check.isChecked(),
                 "schedule_time": schedule_time_str,
                 "schedule_daily": self.schedule_daily_check.isChecked(),
                 "schedule_last_run": getattr(self, "schedule_last_run", None),
+                "click_ads_data": self.click_ads_data,
+                "click_ads_settings": self.click_ads_settings,
                 "settings": {
                     "width": self.width_spin.value(),
                     "height": self.height_spin.value(),
-                    "scale": self.scale_spin.value(),
                     "scale": self.scale_spin.value(),
                     "is_mobile": self.mobile_check.isChecked()
                 }
@@ -466,62 +327,13 @@ class MainWindow(QMainWindow):
         except Exception as e:
             self.log(f"Error saving data: {e}")
 
-    def on_group_profile_changed(self, index):
-        # Save current text to previous selection before switching
-        # (This logic is a bit tricky since we don't know the PREVIOUS index easily)
-        # For simplicity, we assume user saves before switching, or we auto-save.
-        # Let's just load the new data.
-        profile_id = self.group_profile_selector.currentData()
-        if profile_id == "global":
-            self.group_input.setText(self.group_list_data)
-        else:
-            txt = self.profile_groups_data.get(profile_id, "")
-            self.group_input.setText(txt)
-
-    def save_groups(self):
-        profile_id = self.group_profile_selector.currentData()
-        txt = self.group_input.toPlainText()
-        
-        if profile_id == "global":
-            self.group_list_data = txt
-        else:
-            self.profile_groups_data[profile_id] = txt
-            
+    def save_click_ads_settings(self):
+        self.click_ads_data = self.click_ads_input.toPlainText()
+        self.click_ads_settings["device_type"] = self.device_type_combo.currentText()
+        self.click_ads_settings["scroll_duration"] = self.scroll_duration_spin.value()
         self.save_data()
-        self.log(f"Groups saved for {self.group_profile_selector.currentText()}.")
+        self.log("Click Ads settings saved.")
 
-    def on_comment_profile_changed(self, index):
-        profile_id = self.comment_profile_selector.currentData()
-        if profile_id == "global":
-            self.keyword_input.setText(self.keyword_list_data)
-            self.comment_input.setText(self.comment_list_data)
-            self.analyze_prompt_input.setText(self.analyze_prompt_data)
-        else:
-            self.keyword_input.setText(self.profile_keywords_data.get(profile_id, ""))
-            self.comment_input.setText(self.profile_comments_data.get(profile_id, ""))
-            self.analyze_prompt_input.setText(self.profile_analyze_prompts_data.get(profile_id, ""))
-
-    def save_comments(self):
-        profile_id = self.comment_profile_selector.currentData()
-        keywords = self.keyword_input.toPlainText()
-        comments = self.comment_input.toPlainText()
-        analyze = self.analyze_prompt_input.toPlainText()
-        
-        if profile_id == "global":
-            self.keyword_list_data = keywords
-            self.comment_list_data = comments
-            self.analyze_prompt_data = analyze
-        else:
-            self.profile_keywords_data[profile_id] = keywords
-            self.profile_comments_data[profile_id] = comments
-            self.profile_analyze_prompts_data[profile_id] = analyze
-            
-        self.save_data()
-        self.log(f"Comment settings saved for {self.comment_profile_selector.currentText()}.")
-
-    # Alias for compatibility
-    def save_profiles(self):
-        self.save_data()
 
     def save_settings(self):
         # We just call save_data to persist everything
@@ -532,9 +344,93 @@ class MainWindow(QMainWindow):
         self.update_schedule_status()
         self.log("Settings saved.")
 
+    def on_schedule_enabled_changed(self):
+        self.schedule_enabled = self.schedule_enable_check.isChecked()
+        self.save_data()
+        self.update_schedule_status()
+        if self.schedule_enabled:
+            self.log("Schedule enabled. Workers will start automatically at the scheduled time.")
+        else:
+            self.log("Schedule disabled.")
+    
+    def update_schedule_status(self):
+        if not hasattr(self, 'schedule_status_label'):
+            return
+        
+        t = {
+            "English": {
+                "schedule_status_active": "Status: Active - Will start at",
+                "schedule_status_inactive": "Status: Inactive",
+            },
+            "Vietnamese": {
+                "schedule_status_active": "Trạng thái: Đang hoạt động - Sẽ chạy lúc",
+                "schedule_status_inactive": "Trạng thái: Không hoạt động",
+            }
+        }
+        
+        lang_texts = t.get(self.ui_lang, t["English"])
+        
+        if self.schedule_enable_check.isChecked():
+            schedule_time_str = self.schedule_time_edit.time().toString("HH:mm")
+            status_text = f"{lang_texts['schedule_status_active']} {schedule_time_str}"
+            if self.schedule_daily_check.isChecked():
+                status_text += " (Daily)" if self.ui_lang == "English" else " (Hàng ngày)"
+            self.schedule_status_label.setText(status_text)
+        else:
+            self.schedule_status_label.setText(lang_texts['schedule_status_inactive'])
+    
+    def check_schedule(self):
+        """Check if it's time to start workers based on schedule"""
+        if not self.schedule_enable_check.isChecked():
+            return
+        
+        # Don't start if workers are already running
+        if any(w.isRunning() for w in self.workers.values()):
+            return
+        
+        current_time = datetime.datetime.now()
+        schedule_time = self.schedule_time_edit.time()
+        scheduled_datetime = datetime.datetime.combine(
+            current_time.date(),
+            datetime.time(schedule_time.hour(), schedule_time.minute())
+        )
+        
+        # Check if we're within 1 minute of the scheduled time
+        time_diff = abs((current_time - scheduled_datetime).total_seconds())
+        
+        if time_diff <= 60:  # Within 1 minute
+            # Check if we've already run today (for daily schedule)
+            if self.schedule_daily_check.isChecked():
+                today = current_time.date().isoformat()
+                if self.schedule_last_run == today:
+                    return  # Already ran today
+                self.schedule_last_run = today
+            else:
+                # One-time schedule - check if we've already run
+                if self.schedule_last_run is not None:
+                    return  # Already ran
+                self.schedule_last_run = current_time.isoformat()
+            
+            self.save_data()
+            self.log(f"Schedule triggered! Starting all workers at {schedule_time.toString('HH:mm')}...")
+            self.start_all_workers()
+
+    def apply_language_settings(self):
+        new_ui_lang = self.ui_lang_combo.currentText()
+        new_name_lang = self.name_gen_combo.currentText()
+        
+        self.ui_lang = new_ui_lang
+        self.name_lang = new_name_lang
+        
+        self.save_data()
+        self.update_ui_text()
+        self.update_help_text()
+        QMessageBox.information(self, "Success", "Language settings saved.")
+
     # Alias for compatibility
     def save_profiles(self):
         self.save_data()
+
 
     def init_table_data(self):
         self.table.setRowCount(self.profile_count)
@@ -725,115 +621,147 @@ class MainWindow(QMainWindow):
         else:
             self.start_single_worker(profile_id)
 
+    def start_single_worker(self, profile_id):
+        if str(profile_id) in self.workers and self.workers[str(profile_id)].isRunning():
+            return
+            
+        self.log(f"Starting Profile {profile_id}...")
+        
+        proxy = self.profile_proxies.get(str(profile_id), "")
+        cookie = self.profile_cookies.get(str(profile_id), "")
+        
+        if self.task_mode == "Click Ads":
+            # Start Click Ads Worker
+            data_list = self.click_ads_input.toPlainText()
+            device_type = self.click_ads_settings.get("device_type", "PC")
+            scroll_duration = self.click_ads_settings.get("scroll_duration", 10)
+            
+            worker = ClickAdsWorker(
+                profile_id=str(profile_id),
+                data_list=data_list,
+                device_type=device_type,
+                scroll_duration=scroll_duration,
+                proxy=proxy,
+                cookie=cookie,
+                window_args=self.profile_settings
+            )
+        else:
+            # Start Facebook Comment Worker (Original)
+            # Use Global or Profile-specific settings
+            group_list = self.group_list_data.split('\n')
+            if str(profile_id) in self.profile_groups_data:
+                 group_list = self.profile_groups_data[str(profile_id)].split('\n')
+            group_list = [g.strip() for g in group_list if g.strip()]
+            
+            fallback = self.comment_list_data.split('\n')
+            if str(profile_id) in self.profile_comments_data:
+                fallback = self.profile_comments_data[str(profile_id)].split('\n')
+            fallback = [c.strip() for c in fallback if c.strip()]
+            
+            keywords = self.keyword_list_data.split('\n')
+            if str(profile_id) in self.profile_keywords_data:
+                keywords = self.profile_keywords_data[str(profile_id)].split('\n')
+            keywords = [k.strip() for k in keywords if k.strip()]
+            
+            analyze_prompt = self.analyze_prompt_data
+            if str(profile_id) in self.profile_analyze_prompts_data and self.profile_analyze_prompts_data[str(profile_id)].strip():
+                analyze_prompt = self.profile_analyze_prompts_data[str(profile_id)]
+                
+            worker = AutomationWorker(
+                profile_id=str(profile_id),
+                api_key=self.api_key_input.text(),
+                group_list=group_list,
+                fallback_comments=fallback,
+                filtering_keywords=keywords,
+                proxy=proxy,
+                cookie=cookie,
+                window_args=self.profile_settings,
+                delay_range=[self.delay_min_spin.value(), self.delay_max_spin.value()],
+                comment_limit=self.comment_limit_spin.value(),
+                analyze_prompt=analyze_prompt,
+                daily_limit=self.daily_limit_spin.value()
+            )
+            
+        worker.log_signal.connect(self.log)
+        
+        # Connect status signal
+        worker.status_signal.connect(lambda s, r=int(profile_id)-1: self.update_status_cell(r, s))
+        worker.action_signal.connect(lambda s, r=int(profile_id)-1: self.update_action_cell(r, s))
+        
+        # Connect finished signal to cleanup
+        worker.finished.connect(lambda pid=str(profile_id): self.on_worker_finished(pid))
+        
+        self.workers[str(profile_id)] = worker
+        worker.start()
+        
+        # Update UI button to 'Stop'
+        try:
+             # Find the button in the table
+             # This is a bit hacky, but we can re-render row or just update button text
+             # Easier: Just reload row controls
+             self.render_row(int(profile_id) - 1)
+             
+             # But wait, self.render_row recreates widgets, which might break layout slightly or reset state?
+             # Actually render_row sets 'Start' button with connection. We need to chance it to Stop?
+             # The toggle_single_worker logic handles it if we just update the text.
+             # Let's access the cell widget
+             controls_widget = self.table.cellWidget(int(profile_id)-1, 5)
+             if controls_widget:
+                 btn = controls_widget.layout().itemAt(0).widget()
+                 btn.setText("Stop")
+                 btn.setStyleSheet("background-color: #f44336; color: white; font-weight: bold; padding: 5px;")
+        except:
+             pass
+
+    def stop_single_worker(self, profile_id):
+        if str(profile_id) in self.workers:
+            self.workers[str(profile_id)].stop()
+            # self.workers[str(profile_id)].wait() # Don't block UI
+            # self.on_worker_finished will handle cleanup
+    
+    def on_worker_finished(self, profile_id):
+        if profile_id in self.workers:
+            # Check if actually finished
+             if not self.workers[profile_id].isRunning():
+                 del self.workers[profile_id]
+        
+        # Update UI
+        try:
+             idx = int(profile_id) - 1
+             controls_widget = self.table.cellWidget(idx, 5)
+             if controls_widget:
+                 btn = controls_widget.layout().itemAt(0).widget()
+                 btn.setText("Start")
+                 btn.setStyleSheet("background-color: #4CAF50; color: white; font-weight: bold; padding: 5px;")
+                 
+             self.update_status_cell(idx, "Stopped")
+        except:
+             pass
+
+    def update_status_cell(self, row, text):
+        item = self.table.item(row, 1)
+        if item:
+            item.setText(text)
+            
+    def update_action_cell(self, row, text):
+        item = self.table.item(row, 2)
+        if item:
+            item.setText(text)
+
+    def start_all_workers(self):
+        for i in range(self.profile_count):
+            self.start_single_worker(i + 1)
+            time.sleep(1) # Stagger start
+
+    def stop_all_workers(self):
+        for pid in list(self.workers.keys()):
+            self.workers[pid].stop()
+
     def log(self, message):
         timestamp = datetime.datetime.now().strftime("%H:%M:%S")
         self.log_area.append(f"[{timestamp}] {message}")
 
-    def load_history_ui(self):
-        try:
-            # Refresh Filter Items if empty (except 'All')
-            if self.history_profile_filter.count() <= 1:
-                current_data = self.history_profile_filter.currentData()
-                self.history_profile_filter.blockSignals(True)
-                self.history_profile_filter.clear()
-                self.history_profile_filter.addItem("All / Tất cả", "all")
-                for i in range(1, self.profile_count + 1):
-                     name = self.profile_names.get(str(i), f"Profile {i}")
-                     self.history_profile_filter.addItem(f"[{i}] {name}", str(i))
-                
-                # Restore selection if valid
-                idx = self.history_profile_filter.findData(current_data)
-                if idx >= 0: self.history_profile_filter.setCurrentIndex(idx)
-                self.history_profile_filter.blockSignals(False)
 
-            self.hist_table.setRowCount(0)
-            target_profile = self.history_profile_filter.currentData()
-            
-            if os.path.exists("history.json"):
-                with open("history.json", "r", encoding='utf-8') as f:
-                    data = json.load(f)
-                    
-                    rows = []
-                    for pid, posts in data.items():
-                        # Filter by profile check
-                        if target_profile != "all" and pid != target_profile:
-                            continue
-                            
-                        # Get profile name for display? Or just ID. ID is fine.
-                        
-                        for post_id, val in posts.items():
-                            timestamp = ""
-                            link = ""
-                            
-                            if isinstance(val, dict):
-                                timestamp = val.get("timestamp", "")
-                                link = val.get("link", "")
-                            else:
-                                timestamp = str(val) # Legacy support
-                            
-                            rows.append((pid, post_id, link, timestamp))
-                    
-                    # Sort by timestamp desc (index 3)
-                    rows.sort(key=lambda x: x[3], reverse=True)
-                    
-                    self.hist_table.setRowCount(len(rows))
-                    for i, (pid, post_id, link, ts) in enumerate(rows):
-                        self.hist_table.setItem(i, 0, QTableWidgetItem(pid))
-                        self.hist_table.setItem(i, 1, QTableWidgetItem(post_id))
-                        self.hist_table.setItem(i, 2, QTableWidgetItem(link))
-                        self.hist_table.setItem(i, 3, QTableWidgetItem(ts))
-        except Exception as e:
-            self.log(f"Error loading history: {e}")
-
-    def clear_history_data(self):
-        reply = QMessageBox.question(
-            self, 
-            "Confirm Clear", 
-            "Are you sure you want to delete ALL history logs? / Bạn có chắc muốn xóa tất cả lịch sử?",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No
-        )
-        if reply == QMessageBox.Yes:
-            try:
-                if os.path.exists("history.json"):
-                    os.remove("history.json")
-                self.load_history_ui()
-                self.log("History cleared.")
-            except Exception as e:
-                self.log(f"Error clearing history: {e}")
-
-    def check_history_update(self):
-        try:
-            if not os.path.exists("history.json"):
-                return
-            
-            mtime = os.path.getmtime("history.json")
-            if mtime != self.last_history_mtime:
-                self.last_history_mtime = mtime
-                # Only reload if the tab is visible to avoid lag
-                if self.tabs.currentWidget() == self.history_tab:
-                    self.load_history_ui()
-        except:
-            pass
-
-    def on_history_cell_double_clicked(self, row, column):
-        try:
-            # Get link from column 2
-            link_item = self.hist_table.item(row, 2)
-            if link_item:
-                link = link_item.text()
-                if link.startswith("http"):
-                    import webbrowser
-                    webbrowser.open(link)
-        except Exception as e:
-            self.log(f"Error opening link: {e}")
-
-    def save_api_key(self):
-        key = self.api_key_input.text()
-        if key: # In real app, save to file
-            self.log("API Key saved.")
-        else:
-            QMessageBox.warning(self, "Warning", "API Key cannot be empty.")
 
     def start_all_workers(self):
         self.log("Batch start...")
@@ -851,13 +779,14 @@ class MainWindow(QMainWindow):
         # Better to iterate existing workers and stop them.
 
     def start_single_worker(self, profile_id):
-        if profile_id in self.workers and self.workers[profile_id].isRunning():
-            self.log(f"Profile {profile_id} is already running.")
+        pid_str = str(profile_id)
+        if pid_str in self.workers and self.workers[pid_str].isRunning():
+            self.log(f"Profile {pid_str} is already running.")
             return
 
-        api_key = self.api_key_input.text()
-        proxy = self.profile_proxies.get(str(profile_id), "").strip()
-        cookie = self.profile_cookies.get(str(profile_id), "").strip()
+        # api_key = self.api_key_input.text() # Not used
+        proxy = self.profile_proxies.get(pid_str, "").strip()
+        cookie = self.profile_cookies.get(pid_str, "").strip()
         
         # Get Window Settings
         width = self.width_spin.value()
@@ -865,71 +794,34 @@ class MainWindow(QMainWindow):
         scale = self.scale_spin.value()
         is_mobile = self.mobile_check.isChecked()
         
-        # Get Group List
-        # Priority: Profile-specific groups > Global groups
-        profile_groups_raw = self.profile_groups_data.get(str(profile_id), "").strip()
-        if profile_groups_raw:
-            raw_groups = profile_groups_raw.split('\n')
-            self.log(f"Profile {profile_id}: Using {len(raw_groups)} specific groups.")
-        else:
-            raw_groups = self.group_list_data.split('\n')
-            self.log(f"Profile {profile_id}: No specific groups, using global list.")
-            
-        group_list = [g.strip() for g in raw_groups if g.strip()]
-
-        # Get Fallback Comments
-        profile_comments_raw = self.profile_comments_data.get(str(profile_id), "").strip()
-        if profile_comments_raw:
-            raw_comments = profile_comments_raw.split('\n')
-        else:
-            raw_comments = self.comment_list_data.split('\n')
-        comment_list = [c.strip() for c in raw_comments if c.strip()]
-
-        # Get Filtering Keywords
-        profile_keywords_raw = self.profile_keywords_data.get(str(profile_id), "").strip()
-        if profile_keywords_raw:
-            raw_keywords = profile_keywords_raw.split('\n')
-        else:
-            raw_keywords = self.keyword_list_data.split('\n')
-        keyword_list = [k.strip().lower() for k in raw_keywords if k.strip()]
+        # Start Click Ads Worker
+        data_list = self.click_ads_input.toPlainText()
+        device_type = self.click_ads_settings.get("device_type", "PC")
+        scroll_duration = self.click_ads_settings.get("scroll_duration", 10)
         
-        # New Settings
-        daily_limit = self.daily_limit_spin.value()
-        comment_limit = self.comment_limit_spin.value()
-        delay_range = [self.delay_min_spin.value(), self.delay_max_spin.value()]
-        
-        # AI Prompts
-        analyze_prompt = self.profile_analyze_prompts_data.get(str(profile_id), "").strip()
-        if not analyze_prompt:
-            analyze_prompt = self.analyze_prompt_data
-
-        # Initialize Worker
-        worker = AutomationWorker(
-            profile_id=profile_id,
-            api_key=api_key,
-            group_list=group_list,
-            fallback_comments=comment_list,
-            filtering_keywords=keyword_list,
-            proxy=proxy if proxy else None,
-            cookie=cookie if cookie else None,
-            window_args={'width': width, 'height': height, 'scale': scale, 'total': self.profile_count, 'is_mobile': is_mobile},
-            daily_limit=daily_limit,
-            comment_limit=comment_limit,
-            delay_range=delay_range,
-            analyze_prompt=analyze_prompt if analyze_prompt else None
+        worker = ClickAdsWorker(
+            profile_id=pid_str,
+            data_list=data_list,
+            device_type=device_type,
+            scroll_duration=scroll_duration,
+            proxy=proxy,
+            cookie=cookie,
+            window_args={'width': width, 'height': height, 'scale': scale, 'total': self.profile_count, 'is_mobile': is_mobile}
         )
+
+
         worker.log_signal.connect(self.log)
-        worker.status_signal.connect(lambda status, r=profile_id-1: self.update_status(r, status))
-        worker.action_signal.connect(lambda action, r=profile_id-1: self.update_action(r, action))
-        worker.finished.connect(lambda r=profile_id-1: self.on_worker_finished(r))
+        worker.status_signal.connect(lambda status, r=int(profile_id)-1: self.update_status(r, status))
+        worker.action_signal.connect(lambda action, r=int(profile_id)-1: self.update_action(r, action))
+        worker.finished.connect(lambda r=int(profile_id)-1: self.on_worker_finished(r))
         
         worker.start()
-        self.workers[profile_id] = worker
-        self.update_status(profile_id-1, "Starting")
+        self.workers[pid_str] = worker
+        self.update_status(int(profile_id)-1, "Starting")
 
     def stop_single_worker(self, profile_id):
-        if profile_id in self.workers:
-            self.workers[profile_id].stop()
+        if str(profile_id) in self.workers:
+            self.workers[str(profile_id)].stop()
             self.log(f"Stopping Profile {profile_id}...")
             # Status update will happen via signal or finished
         else:
@@ -1059,14 +951,10 @@ class MainWindow(QMainWindow):
                 "stop_all": "Stop All",
                 "add_profile": "+ Add Profile",
                 "delete_profile": "Delete",
-                "save_groups": "Save Groups",
-                "save_comments": "Save Comments",
                 "save_settings": "Save All Settings",
                 "save_lang": "Save & Apply Language",
                 # Tabs
                 "dashboard": "Dashboard",
-                "groups": "Groups List",
-                "comments": "Comments",
                 "settings": "Settings",
                 # Table Headers
                 "col_name": "Profile Name",
@@ -1075,26 +963,6 @@ class MainWindow(QMainWindow):
                 "col_proxy": "Proxy (IP:Port)",
                 "col_cookie": "Cookie (Netscape/JSON)",
                 "col_controls": "Controls",
-                # Groups Tab
-                "groups_label": "Facebook Groups (one per line):",
-                "profile_selector": "Select Profile:",
-                "global_opt": "Global / All Profiles",
-                # Comments Tab
-                "comment_profile_label": "Select Profile:",
-                "keyword_label": "Filtering Keywords (post MUST contain one of these to comment, empty = all):",
-                "fallback_label": "Fallback Comments (one per line, used if AI ignores):",
-                # Comments Tab - Prompts
-                "analyze_prompt": "AI Analysis Prompt (Use {post_text}):",
-                "save_comments": "Save Comments & Prompts",
-                # Settings - API
-                "api_group": "Gemini API",
-                "api_key_label": "API Key:",
-                # Settings - Behavior
-                "behavior_group": "Behavior Settings",
-                "daily_limit": "Daily Comment Limit:",
-                "comment_limit": "Comments per Post:",
-                "delay_min": "Delay Min (s):",
-                "delay_max": "Delay Max (s):",
                 # Settings - Window
                 "win_group": "Browser Window",
                 "width_label": "Width:",
@@ -1112,8 +980,6 @@ class MainWindow(QMainWindow):
                 "schedule_daily": "Repeat Daily",
                 # Help Tab
                 "help_tab": "Help",
-                "history_tab": "History",
-                "filter_profile": "Filter Profile:",
             },
             "Vietnamese": {
                 # Buttons
@@ -1121,14 +987,10 @@ class MainWindow(QMainWindow):
                 "stop_all": "Dừng Tất Cả",
                "add_profile": "+ Thêm Profile",
                 "delete_profile": "Xóa",
-                "save_groups": "Lưu Nhóm",
-                "save_comments": "Lưu Bình Luận",
                 "save_settings": "Lưu Toàn Bộ",
                 "save_lang": "Lưu & Áp Dụng",
                 # Tabs
                 "dashboard": "Bảng Điều Khiển",
-                "groups": "Danh Sách Nhóm",
-                "comments": "Bình Luận",
                 "settings": "Cài Đặt",
                 # Table Headers
                 "col_name": "Tên Profile",
@@ -1137,26 +999,6 @@ class MainWindow(QMainWindow):
                 "col_proxy": "Proxy (IP:Port)",
                 "col_cookie": "Cookie (Netscape/JSON)",
                 "col_controls": "Điều Khiển",
-                # Groups Tab
-                "groups_label": "Danh sách nhóm Facebook (mỗi dòng 1 link):",
-                "profile_selector": "Chọn Profile:",
-                "global_opt": "Chung / Tất cả Profile",
-                # Comments Tab
-                "comment_profile_label": "Chọn Profile:",
-                "keyword_label": "Từ khóa lọc (bài viết PHẢI chứa từ này, để trống = tất cả):",
-                "fallback_label": "Bình luận dự phòng (mỗi dòng 1 câu, dùng khi AI bỏ qua):",
-                # Comments Tab - Prompts
-                "analyze_prompt": "Prompt Phân tích AI (Dùng {post_text}):",
-                "save_comments": "Lưu Bình Luận & Prompt",
-                # Settings - API
-                "api_group": "Gemini API",
-                "api_key_label": "Khóa API:",
-                # Settings - Behavior
-                "behavior_group": "Cài Đặt Hành Vi",
-                "daily_limit": "Giới hạn bình luận ngày:",
-                "comment_limit": "Số bình luận / bài viết:",
-                "delay_min": "Chờ tối thiểu (s):",
-                "delay_max": "Chờ tối đa (s):",
                 # Settings - Window
                 "win_group": "Cửa Sổ Trình Duyệt",
                 "width_label": "Rộng:",
@@ -1174,8 +1016,6 @@ class MainWindow(QMainWindow):
                 "schedule_daily": "Lặp Lại Hàng Ngày",
                 # Help Tab
                 "help_tab": "Hướng Dẫn",
-                "history_tab": "Lịch Sử",
-                "filter_profile": "Lọc theo Profile:",
             }
         }
         
@@ -1185,30 +1025,14 @@ class MainWindow(QMainWindow):
         self.start_all_btn.setText(t["start_all"])
         self.stop_all_btn.setText(t["stop_all"])
         self.add_profile_btn.setText(t["add_profile"])
-        self.save_groups_btn.setText(t["save_groups"])
-        self.save_comments_btn.setText(t["save_comments"])
         self.save_settings_btn.setText(t["save_settings"])
         self.save_lang_btn.setText(t["save_lang"])
         
         # Tabs
         self.tabs.setTabText(0, t["dashboard"])
-        self.tabs.setTabText(1, t["groups"])
-        self.tabs.setTabText(2, t["comments"])
-        self.tabs.setTabText(3, t["settings"])
-        self.tabs.setTabText(4, t["history_tab"])
-        self.tabs.setTabText(3, t["settings"])
-        self.tabs.setTabText(4, t["history_tab"])
-        self.tabs.setTabText(5, t["help_tab"])
-        
-        if hasattr(self, 'history_filter_label'):
-             self.history_filter_label.setText(t["filter_profile"])
-             
-        # Initialize History UI if needed (force populate filter)
-        if hasattr(self, 'load_history_ui'):
-             self.load_history_ui()
-        
-        # Update help text
-        self.update_help_text()
+        self.tabs.setTabText(1, "Click Ads") # Keep static name for now
+        self.tabs.setTabText(2, t["settings"])
+        self.tabs.setTabText(3, t["help_tab"])
         
         # Table Headers
         self.table.setHorizontalHeaderLabels([
@@ -1216,31 +1040,7 @@ class MainWindow(QMainWindow):
             t["col_proxy"], t["col_cookie"], t["col_controls"]
         ])
         
-        # Labels - Groups List
-        self.groups_label.setText(t["groups_label"])
-        self.profile_selector_label.setText(t["profile_selector"])
-        # Update combobox global item text
-        self.group_profile_selector.setItemText(0, t["global_opt"])
-
-        # Labels - Comments
-        self.comment_profile_label.setText(t["comment_profile_label"])
-        # Update comment profile selector global item
-        self.comment_profile_selector.setItemText(0, t["global_opt"])
-        
-        self.keyword_label.setText(t["keyword_label"])
-        self.fallback_label.setText(t["fallback_label"])
-        self.analyze_prompt_label.setText(t["analyze_prompt"])
-        
         # Settings
-        self.key_group.setTitle(t["api_group"])
-        self.api_key_label.setText(t["api_key_label"])
-        
-        self.behavior_group.setTitle(t["behavior_group"])
-        self.daily_limit_label.setText(t["daily_limit"])
-        self.comment_limit_label.setText(t["comment_limit"])
-        self.delay_min_label.setText(t["delay_min"])
-        self.delay_max_label.setText(t["delay_max"])
-        
         self.win_group.setTitle(t["win_group"])
         self.width_label.setText(t["width_label"])
         self.height_label.setText(t["height_label"])
@@ -1256,7 +1056,7 @@ class MainWindow(QMainWindow):
         self.schedule_enable_check.setText(t["schedule_enable"])
         self.schedule_time_label.setText(t["schedule_time_label"])
         self.schedule_daily_check.setText(t["schedule_daily"])
-        self.update_schedule_status()
+
     
     def update_help_text(self):
         """Update help text based on current language"""

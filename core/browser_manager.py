@@ -12,6 +12,20 @@ import math
 from .proxy_bridge import ProxyBridge
 
 class BrowserManager:
+    MOBILE_USER_AGENTS = [
+        # iOS
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 16_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.5 Mobile/15E148 Safari/604.1",
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1",
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 15_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Mobile/15E148 Safari/604.1",
+        # Android
+        "Mozilla/5.0 (Linux; Android 13; SM-S908B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.0.0 Mobile Safari/537.36",
+        "Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.0.0 Mobile Safari/537.36",
+        "Mozilla/5.0 (Linux; Android 13; SM-A536B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.0.0 Mobile Safari/537.36",
+        # New from User
+        "Mozilla/5.0 (Windows Phone 10.0; Android 4.2.1; Microsoft; Lumia 640 XL LTE) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/42.0.2311.135 Mobile Safari/537.36 Edge/12.10166",
+        "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Mobile Safari/537.36"
+    ]
+
     def __init__(self):
         self.drivers = {}
         self.proxies = {} # map profile_id -> ProxyBridge instance
@@ -56,11 +70,17 @@ class BrowserManager:
              options.add_argument(f"--force-device-scale-factor={scale}")
              
              if window_args.get('is_mobile', False):
+                # Pick a random mobile user agent
+                random_ua = random.choice(self.MOBILE_USER_AGENTS)
+                print(f"[{profile_id}] Using Mobile UA: {random_ua}")
+                
                 mobile_emulation = {
-                    "deviceMetrics": { "width": 375, "height": 812, "pixelRatio": 3.0 },
-                    "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1"
+                    "deviceMetrics": { "width": 412, "height": 915, "pixelRatio": 3.0 },
+                    "userAgent": random_ua
                 }
                 options.add_experimental_option("mobileEmulation", mobile_emulation)
+                options.add_argument(f'--user-agent="{random_ua}"')
+
 
         # Anti-detect measures
         options.add_argument("--disable-blink-features=AutomationControlled")
@@ -80,23 +100,30 @@ class BrowserManager:
                 """
             })
             
+            
             # Smart Grid Positioning
             if window_args:
                 self.position_window(driver, int(profile_id), window_args)
             else:
                 driver.maximize_window()
             
+            # --- IP-Based Timezone & Geolocation Override ---
+            try:
+                self.configure_timezone_geo(driver)
+            except Exception as e:
+                print(f"[{profile_id}] Failed to configure Timezone/Geo: {e}")
+            # ---------------------------------------------
+            
             # Cookie Injection
             if cookie:
                 try:
-                    driver.get("https://www.facebook.com") # Navigate first to set domain scope
-                    time.sleep(1)
+                    # Injects cookies if possible, might require domain matching
                     if self.inject_cookies(driver, cookie):
                         driver.refresh() # Refresh to apply
                 except Exception as e:
                     print(f"Cookie injection error: {e}")
 
-            driver.get("https://www.facebook.com")
+            # driver.get("https://www.facebook.com") # Removed as per request
             return True, "Browser Started"
         except Exception as e:
             # Cleanup proxy if browser failed
@@ -104,6 +131,54 @@ class BrowserManager:
                 self.proxies[profile_id].stop()
                 del self.proxies[profile_id]
             return False, str(e)
+
+    def configure_timezone_geo(self, driver):
+        """
+        Fetches IP info and overrides Timezone and Geolocation via CDP.
+        """
+        print("Fetching IP info for Timezone/Geo override...")
+        try:
+            # Use a specialized service or just execute fetch in browser context
+            # Executing in browser ensures we use the proxy
+            
+            # 1. Fetch IP Info
+            # We use ip-api.com (non-SSL) because it's easy to parse. web-drivers sometimes block mixed content, 
+            # so ideally use https. ipapi.co/json/ is https.
+            
+            # Using execute_async_script for fetch
+            ip_info = driver.execute_script("""
+                var callback = arguments[arguments.length - 1];
+                var xhr = new XMLHttpRequest();
+                xhr.open('GET', 'http://ip-api.com/json', false); // Synchronous
+                xhr.send();
+                return JSON.parse(xhr.responseText);
+            """)
+            
+            if ip_info and 'status' in ip_info and ip_info['status'] == 'success':
+                lat = ip_info.get('lat')
+                lon = ip_info.get('lon')
+                timezone_id = ip_info.get('timezone')
+                
+                print(f"IP Info: {ip_info.get('query')} -> {timezone_id} ({lat}, {lon})")
+                
+                if timezone_id:
+                    driver.execute_cdp_cmd("Emulation.setTimezoneOverride", {
+                        "timezoneId": timezone_id
+                    })
+                    
+                if lat is not None and lon is not None:
+                    driver.execute_cdp_cmd("Emulation.setGeolocationOverride", {
+                        "latitude": lat,
+                        "longitude": lon,
+                        "accuracy": 100
+                    })
+            else:
+                print("Failed to fetch valid IP info.")
+                
+        except Exception as e:
+            print(f"Error in configure_timezone_geo: {e}")
+            # Non-critical, just log
+
 
     def inject_cookies(self, driver, cookie_str):
         if not cookie_str: return False

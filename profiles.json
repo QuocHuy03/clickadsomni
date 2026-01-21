@@ -13,40 +13,22 @@
     "4": ""
   },
   "cookies": {
-    "1": "[\n    {\n        \"domain\": \".facebook.com\",\n        \"expirationDate\": 1772418742.722608,\n        \"hostOnly\": false,\n        \"httpOnly\": true,\n        \"name\": \"ps_l\",\n        \"path\": \"/\",\n        \"sameSite\": \"lax\",\n        \"secure\": true,\n        \"session\": false,\n        \"storeId\": null,\n        \"value\": \"1\"\n    },\n    {\n        \"domain\": \".facebook.com\",\n        \"expirationDate\": 1776241278.213372,\n        \"hostOnly\": false,\n        \"httpOnly\": true,\n        \"name\": \"datr\",\n        \"path\": \"/\",\n        \"sameSite\": \"no_restriction\",\n        \"secure\": true,\n        \"session\": false,\n        \"storeId\": null,\n        \"value\": \"2oqQZ1SyFeipbVT0spst2h9R\"\n    },\n    {\n        \"domain\": \".facebook.com\",\n        \"expirationDate\": 1776412969.305924,\n        \"hostOnly\": false,\n        \"httpOnly\": true,\n        \"name\": \"fr\",\n        \"path\": \"/\",\n        \"sameSite\": \"no_restriction\",\n        \"secure\": true,\n        \"session\": false,\n        \"storeId\": null,\n        \"value\": \"18v7xsLYr4CIjuCwH.AWdqp8TTG5aJubcoAMPgt78sbtAorprtePF4kXW0K6YdVWJh20s.Bpazmq..AAA.0.0.Bpa0Io.AWcWGIjfTar9mi4sf-j17F5T5hs\"\n    },\n    {\n        \"domain\": \".facebook.com\",\n        \"expirationDate\": 1800170795.347441,\n        \"hostOnly\": false,\n        \"httpOnly\": true,\n        \"name\": \"xs\",\n        \"path\": \"/\",\n        \"sameSite\": \"no_restriction\",\n        \"secure\": true,\n        \"session\": false,\n        \"storeId\": null,\n        \"value\": \"47%3AFFTzV6g1YUbzHw%3A2%3A1768125615%3A-1%3A-1%3A%3AAczggH4rvdtodoURJFXHOLPEqtvm2uVNrHk3Vkw3rkQ\"\n    },\n    {\n        \"domain\": \".facebook.com\",\n        \"expirationDate\": 1800170795.347004,\n        \"hostOnly\": false,\n        \"httpOnly\": false,\n        \"name\": \"c_user\",\n        \"path\": \"/\",\n        \"sameSite\": \"no_restriction\",\n        \"secure\": true,\n        \"session\": false,\n        \"storeId\": null,\n        \"value\": \"100014079318027\"\n    },\n    {\n        \"domain\": \".facebook.com\",\n        \"hostOnly\": false,\n        \"httpOnly\": false,\n        \"name\": \"presence\",\n        \"path\": \"/\",\n        \"sameSite\": null,\n        \"secure\": true,\n        \"session\": true,\n        \"storeId\": null,\n        \"value\": \"C%7B%22t3%22%3A%5B%5D%2C%22utc3%22%3A1768636972475%2C%22v%22%3A1%7D\"\n    },\n    {\n        \"domain\": \".facebook.com\",\n        \"hostOnly\": false,\n        \"httpOnly\": true,\n        \"name\": \"ar_debug\",\n        \"path\": \"/\",\n        \"sameSite\": \"no_restriction\",\n        \"secure\": true,\n        \"session\": true,\n        \"storeId\": null,\n        \"value\": \"1\"\n    },\n    {\n        \"domain\": \".facebook.com\",\n        \"expirationDate\": 1772418742.722649,\n        \"hostOnly\": false,\n        \"httpOnly\": true,\n        \"name\": \"ps_n\",\n        \"path\": \"/\",\n        \"sameSite\": \"no_restriction\",\n        \"secure\": true,\n        \"session\": false,\n        \"storeId\": null,\n        \"value\": \"1\"\n    },\n    {\n        \"domain\": \".facebook.com\",\n        \"expirationDate\": 1802685616.854761,\n        \"hostOnly\": false,\n        \"httpOnly\": true,\n        \"name\": \"sb\",\n        \"path\": \"/\",\n        \"sameSite\": \"no_restriction\",\n        \"secure\": true,\n        \"session\": false,\n        \"storeId\": null,\n        \"value\": \"2oqQZ611EheEMPJVcXmmW3gz\"\n    },\n    {\n        \"domain\": \".facebook.com\",\n        \"expirationDate\": 1769241772,\n        \"hostOnly\": false,\n        \"httpOnly\": false,\n        \"name\": \"wd\",\n        \"path\": \"/\",\n        \"sameSite\": \"lax\",\n        \"secure\": true,\n        \"session\": false,\n        \"storeId\": null,\n        \"value\": \"1920x953\"\n    }\n]",
-    "2": "[\n    {\n        \"domain\": \".facebook.com\",\n        \"expirationDate\": 1795483618.980202,\n        \"hostOnly\": false,\n        \"httpOnly\": true,\n        \"name\": \"ps_l\",\n        \"path\": \"/\",\n        \"sameSite\": \"lax\",\n        \"secure\": true,\n        \"session\": false,\n        \"storeId\": null,\n        \"value\": \"1\"\n    },\n    {\n        \"domain\": \".facebook.com\",\n        \"expirationDate\": 1795335487.67427,\n        \"hostOnly\": false,\n        \"httpOnly\": true,\n        \"name\": \"datr\",\n        \"path\": \"/\",\n        \"sameSite\": \"no_restriction\",\n        \"secure\": true,\n        \"session\": false,\n        \"storeId\": null,\n        \"value\": \"PU3zaEAW-vduUQGcLWhLUWSW\"\n    },\n    {\n        \"domain\": \".facebook.com\",\n        \"expirationDate\": 1775701457.629439,\n        \"hostOnly\": false,\n        \"httpOnly\": true,\n        \"name\": \"fr\",\n        \"path\": \"/\",\n        \"sameSite\": \"no_restriction\",\n        \"secure\": true,\n        \"session\": false,\n        \"storeId\": null,\n        \"value\": \"12AqxhBObtHx1AJIb.AWcYG2CoUtcd2AixBrqMWv8H1PKQcZyjg97lHRV0o75Nr_OT7QM.BpYGbQ..AAA.0.0.BpYGbQ.AWfngoKhcvaD2yGEeT5VkVKgSqU\"\n    },\n    {\n        \"domain\": \".facebook.com\",\n        \"expirationDate\": 1799461457.62966,\n        \"hostOnly\": false,\n        \"httpOnly\": true,\n        \"name\": \"xs\",\n        \"path\": \"/\",\n        \"sameSite\": \"no_restriction\",\n        \"secure\": true,\n        \"session\": false,\n        \"storeId\": null,\n        \"value\": \"16%3Ay0U_1ov6yxw0Jg%3A2%3A1767921601%3A-1%3A-1%3A%3AAczKx1Tg2GsSTEA5pUQoVtAffJ24fNQtBOtEjmu0tg\"\n    },\n    {\n        \"domain\": \".facebook.com\",\n        \"expirationDate\": 1799461457.629138,\n        \"hostOnly\": false,\n        \"httpOnly\": false,\n        \"name\": \"c_user\",\n        \"path\": \"/\",\n        \"sameSite\": \"no_restriction\",\n        \"secure\": true,\n        \"session\": false,\n        \"storeId\": null,\n        \"value\": \"100014079318027\"\n    },\n    {\n        \"domain\": \".facebook.com\",\n        \"hostOnly\": false,\n        \"httpOnly\": false,\n        \"name\": \"presence\",\n        \"path\": \"/\",\n        \"sameSite\": null,\n        \"secure\": true,\n        \"session\": true,\n        \"storeId\": null,\n        \"value\": \"C%7B%22t3%22%3A%5B%5D%2C%22utc3%22%3A1767921607204%2C%22v%22%3A1%7D\"\n    },\n    {\n        \"domain\": \".facebook.com\",\n        \"expirationDate\": 1795483618.980429,\n        \"hostOnly\": false,\n        \"httpOnly\": true,\n        \"name\": \"ps_n\",\n        \"path\": \"/\",\n        \"sameSite\": \"no_restriction\",\n        \"secure\": true,\n        \"session\": false,\n        \"storeId\": null,\n        \"value\": \"1\"\n    },\n    {\n        \"domain\": \".facebook.com\",\n        \"expirationDate\": 1802481603.247054,\n        \"hostOnly\": false,\n        \"httpOnly\": true,\n        \"name\": \"sb\",\n        \"path\": \"/\",\n        \"sameSite\": \"no_restriction\",\n        \"secure\": true,\n        \"session\": false,\n        \"storeId\": null,\n        \"value\": \"PU3zaHDtY0t7p7JyAFjR2TB6\"\n    },\n    {\n        \"domain\": \".facebook.com\",\n        \"expirationDate\": 1768526407,\n        \"hostOnly\": false,\n        \"httpOnly\": false,\n        \"name\": \"wd\",\n        \"path\": \"/\",\n        \"sameSite\": \"lax\",\n        \"secure\": true,\n        \"session\": false,\n        \"storeId\": null,\n        \"value\": \"1920x953\"\n    }\n]",
+    "1": "",
+    "2": "",
     "3": "  ",
     "4": ""
   },
-  "groups": "",
-  "profile_groups": {
-    "1": "https://www.facebook.com/groups/comailo",
-    "2": "https://www.facebook.com/groups/4387300028062377"
-  },
-  "fallback_comments": "",
-  "profile_comments": {
-    "1": "ib em"
-  },
-  "filtering_keywords": "",
-  "profile_keywords": {
-    "1": ""
-  },
-  "analyze_prompt": "",
-  "profile_analyze_prompts": {
-    "1": ""
-  },
-  "daily_limit": 20,
-  "comment_limit": 1,
-  "delay_range": [
-    30,
-    60
-  ],
   "ui_lang": "Vietnamese",
   "name_lang": "English",
   "schedule_enabled": false,
   "schedule_time": "09:00",
   "schedule_daily": true,
   "schedule_last_run": null,
+  "click_ads_data": "diệt mối|https://dietcontrungvietnhat.com/",
+  "click_ads_settings": {
+    "device_type": "Mobile",
+    "scroll_duration": 10
+  },
   "settings": {
     "width": 700,
     "height": 800,
