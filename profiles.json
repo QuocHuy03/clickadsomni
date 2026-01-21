@@ -1,38 +1,32 @@
 {
   "names": {
-    "1": "Hoàng Văn E 89",
-    "2": "Nguyễn Văn A 99",
-    "3": "Lê Văn C 95",
-    "4": "Phạm Thị D 51"
+    "1": "Profile 1",
+    "2": "profile 2",
+    "3": "profile 2",
+    "4": "profile 2"
   },
   "count": 4,
   "proxies": {
-    "1": "",
-    "2": "",
-    "3": "",
-    "4": ""
+    "1": ""
   },
   "cookies": {
-    "1": "",
-    "2": "",
-    "3": "  ",
-    "4": ""
+    "1": ""
   },
-  "ui_lang": "Vietnamese",
+  "ui_lang": "English",
   "name_lang": "English",
   "schedule_enabled": false,
   "schedule_time": "09:00",
   "schedule_daily": true,
   "schedule_last_run": null,
-  "click_ads_data": "diệt mối tận gốc|https://dietcontrungvietnhat.com/",
+  "click_ads_data": "diệt mối đà nẵng|https://dietcontrungsaonam.com\ndiệt mối đà nẵng|https://dietcontrungvietnhat.com",
   "click_ads_settings": {
     "device_type": "Mobile",
     "scroll_duration": 10
   },
   "settings": {
-    "width": 700,
-    "height": 800,
-    "scale": 0.7,
+    "width": 500,
+    "height": 600,
+    "scale": 0.9,
     "is_mobile": false
   }
 }

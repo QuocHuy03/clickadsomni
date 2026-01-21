@@ -1,0 +1,857 @@
+{
+    "audioContext": {
+        "enable": true,
+        "noiseValue": 2.710347857193e-8
+    },
+    "canvasMode": "off",
+    "canvasNoise": 0.81637066,
+    "client_rects_noise_enable": false,
+    "deviceMemory": 8192,
+    "dns": "",
+    "doNotTrack": false,
+    "geoLocation": {
+        "accuracy": 100,
+        "latitude": 48.85341,
+        "longitude": 2.3488,
+        "mode": "prompt"
+    },
+    "getClientRectsNoice": 9.70772,
+    "get_client_rects_noise": 9.70772,
+    "hardwareConcurrency": 8,
+    "icon": {
+        "avatar": {
+            "enabled": true,
+            "windows_icons": {
+                "32": "32.png"
+            }
+        }
+    },
+    "is_m1": false,
+    "langHeader": "fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7",
+    "languages": "fr-FR,fr,en-US,en",
+    "mediaDevices": {
+        "audioInputs": 0,
+        "audioOutputs": 0,
+        "enable": true,
+        "uid": "21f791fe2f5a41868d579a06542ec4563b4590c31e8c448681feebc1b6",
+        "videoInputs": 0
+    },
+    "mobile": {
+        "device_scale_factor": 4.5,
+        "enable": true,
+        "height": 694,
+        "width": 320
+    },
+    "name": "profile 3",
+    "navigator": {
+        "max_touch_points": 5,
+        "platform": "Linux aarch64"
+    },
+    "plugins": {
+        "all_enable": true,
+        "flash_enable": true
+    },
+    "profile_id": "6970e40026565a5c6026ab23",
+    "proxy": {
+        "mode": "fixed_servers",
+        "password": "cMcLHXWckJfjE3vd",
+        "schema": "http",
+        "server": "geo-dc.floppydata.com:10080",
+        "username": "ir0Q3ESqVOC32ZuV"
+    },
+    "screenHeight": 694,
+    "screenWidth": 320,
+    "startupUrl": "",
+    "startup_urls": [
+        ""
+    ],
+    "storage": {
+        "enable": true
+    },
+    "timezone": {
+        "id": ""
+    },
+    "unpinable_extension_names": [
+        "passwords-ext"
+    ],
+    "userAgent": "Mozilla/5.0 (Linux; Android 16; SM-S928U1 Build/BP2A.250605.031.A3; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/142.0.7444.175 [FB_IAB/FB4A;FBAV/534.0.0.53.103;]",
+    "userId": "696c999d067257242b9716e8",
+    "userPlanName": "trial",
+    "webGl": {
+        "mode": true,
+        "renderer": "Adreno (TM) 750",
+        "vendor": "Qualcomm"
+    },
+    "webGpu": {
+        "api": {
+            "adapter": true,
+            "compat": true,
+            "context": true,
+            "device": true,
+            "gpu": true,
+            "offscreen": true,
+            "twoD": true
+        },
+        "supportedAdapters": {
+            "fallback": null,
+            "highPerformance": {
+                "features": [
+                    "depth32float-stencil8",
+                    "rg11b10ufloat-renderable",
+                    "texture-formats-tier1",
+                    "bgra8unorm-storage",
+                    "texture-compression-bc",
+                    "dual-source-blending",
+                    "core-features-and-limits",
+                    "float32-filterable",
+                    "indirect-first-instance",
+                    "texture-compression-astc-sliced-3d",
+                    "float32-blendable",
+                    "texture-compression-astc",
+                    "texture-compression-etc2",
+                    "depth-clip-control",
+                    "texture-compression-bc-sliced-3d",
+                    "clip-distances",
+                    "shader-f16",
+                    "timestamp-query",
+                    "texture-formats-tier2",
+                    "primitive-index",
+                    "texture-component-swizzle",
+                    "subgroups"
+                ],
+                "info": {
+                    "architecture": "adreno-7xx",
+                    "description": "",
+                    "device": "",
+                    "isFallbackAdapter": false,
+                    "subgroupMinSize": 64,
+                    "vendor": "qualcomm"
+                },
+                "limits": {
+                    "maxBindGroups": "4",
+                    "maxBindGroupsPlusVertexBuffers": "24",
+                    "maxBindingsPerBindGroup": "1000",
+                    "maxBufferSize": "2147483648",
+                    "maxColorAttachmentBytesPerSample": "32",
+                    "maxColorAttachments": "8",
+                    "maxComputeInvocationsPerWorkgroup": "1024",
+                    "maxComputeWorkgroupSizeX": "1024",
+                    "maxComputeWorkgroupSizeY": "1024",
+                    "maxComputeWorkgroupSizeZ": "64",
+                    "maxComputeWorkgroupStorageSize": "32768",
+                    "maxComputeWorkgroupsPerDimension": "65535",
+                    "maxDynamicStorageBuffersPerPipelineLayout": "8",
+                    "maxDynamicUniformBuffersPerPipelineLayout": "10",
+                    "maxInterStageShaderVariables": "16",
+                    "maxSampledTexturesPerShaderStage": "16",
+                    "maxSamplersPerShaderStage": "16",
+                    "maxStorageBufferBindingSize": "134217728",
+                    "maxStorageBuffersPerShaderStage": "10",
+                    "maxStorageTexturesPerShaderStage": "8",
+                    "maxTextureArrayLayers": "2048",
+                    "maxTextureDimension1D": "16384",
+                    "maxTextureDimension2D": "16384",
+                    "maxTextureDimension3D": "2048",
+                    "maxUniformBufferBindingSize": "65536",
+                    "maxUniformBuffersPerShaderStage": "12",
+                    "maxVertexAttributes": "30",
+                    "maxVertexBufferArrayStride": "2048",
+                    "maxVertexBuffers": "8",
+                    "minStorageBufferOffsetAlignment": "256",
+                    "minUniformBufferOffsetAlignment": "256"
+                },
+                "textureFormatCapabilities": [
+                    "r8unorm",
+                    "r8snorm",
+                    "r8uint",
+                    "r8sint",
+                    "r16uint",
+                    "r16sint",
+                    "r16float",
+                    "rg8unorm",
+                    "rg8snorm",
+                    "rg8uint",
+                    "rg8sint",
+                    "r32uint",
+                    "r32sint",
+                    "r32float",
+                    "rg16uint",
+                    "rg16sint",
+                    "rg16float",
+                    "rgba8unorm",
+                    "rgba8unorm-srgb",
+                    "rgba8snorm",
+                    "rgba8uint",
+                    "rgba8sint",
+                    "bgra8unorm",
+                    "bgra8unorm-srgb",
+                    "rgb9e5ufloat",
+                    "rgb10a2unorm",
+                    "rg11b10ufloat",
+                    "rg32uint",
+                    "rg32sint",
+                    "rg32float",
+                    "rgba16uint",
+                    "rgba16sint",
+                    "rgba16float",
+                    "rgba32uint",
+                    "rgba32sint",
+                    "rgba32float",
+                    "stencil8",
+                    "depth16unorm",
+                    "depth24plus",
+                    "depth24plus-stencil8",
+                    "depth32float",
+                    "depth32float-stencil8",
+                    "bc1-rgba-unorm",
+                    "bc1-rgba-unorm-srgb",
+                    "bc2-rgba-unorm",
+                    "bc2-rgba-unorm-srgb",
+                    "bc3-rgba-unorm",
+                    "bc3-rgba-unorm-srgb",
+                    "bc4-r-unorm",
+                    "bc4-r-snorm",
+                    "bc5-rg-unorm",
+                    "bc5-rg-snorm",
+                    "bc6h-rgb-ufloat",
+                    "bc6h-rgb-float",
+                    "bc7-rgba-unorm",
+                    "bc7-rgba-unorm-srgb",
+                    "etc2-rgb8unorm",
+                    "etc2-rgb8unorm-srgb",
+                    "etc2-rgb8a1unorm",
+                    "etc2-rgb8a1unorm-srgb",
+                    "etc2-rgba8unorm",
+                    "etc2-rgba8unorm-srgb",
+                    "eac-r11unorm",
+                    "eac-r11snorm",
+                    "eac-rg11unorm",
+                    "eac-rg11snorm",
+                    "astc-4x4-unorm",
+                    "astc-4x4-unorm-srgb",
+                    "astc-5x4-unorm",
+                    "astc-5x4-unorm-srgb",
+                    "astc-5x5-unorm",
+                    "astc-5x5-unorm-srgb",
+                    "astc-6x5-unorm",
+                    "astc-6x5-unorm-srgb",
+                    "astc-6x6-unorm",
+                    "astc-6x6-unorm-srgb",
+                    "astc-8x5-unorm",
+                    "astc-8x5-unorm-srgb",
+                    "astc-8x6-unorm",
+                    "astc-8x6-unorm-srgb",
+                    "astc-8x8-unorm",
+                    "astc-8x8-unorm-srgb",
+                    "astc-10x5-unorm",
+                    "astc-10x5-unorm-srgb",
+                    "astc-10x6-unorm",
+                    "astc-10x6-unorm-srgb",
+                    "astc-10x8-unorm",
+                    "astc-10x8-unorm-srgb",
+                    "astc-10x10-unorm",
+                    "astc-10x10-unorm-srgb",
+                    "astc-12x10-unorm",
+                    "astc-12x10-unorm-srgb",
+                    "astc-12x12-unorm",
+                    "astc-12x12-unorm-srgb"
+                ]
+            }
+        }
+    },
+    "webgl": {
+        "metadata": {
+            "mode": true,
+            "renderer": "Adreno (TM) 750",
+            "vendor": "Qualcomm"
+        }
+    },
+    "webglNoiceEnable": false,
+    "webglNoiseValue": 51.675,
+    "webglParams": {
+        "antialiasing": true,
+        "extensions": [
+            "EXT_color_buffer_float",
+            "EXT_color_buffer_half_float",
+            "EXT_float_blend",
+            "EXT_texture_compression_bptc",
+            "EXT_texture_compression_rgtc",
+            "EXT_texture_filter_anisotropic",
+            "EXT_texture_norm16",
+            "OES_texture_float_linear",
+            "WEBGL_compressed_texture_astc",
+            "WEBGL_compressed_texture_etc",
+            "WEBGL_compressed_texture_etc1",
+            "WEBGL_compressed_texture_s3tc",
+            "WEBGL_compressed_texture_s3tc_srgb",
+            "WEBGL_debug_renderer_info",
+            "WEBGL_debug_shaders",
+            "WEBGL_lose_context",
+            "WEBGL_multi_draw"
+        ],
+        "glCanvas": "webgl2",
+        "glParamValues": [
+            {
+                "name": "ALIASED_LINE_WIDTH_RANGE",
+                "value": {
+                    "0": 1,
+                    "1": 8
+                }
+            },
+            {
+                "name": "ALIASED_POINT_SIZE_RANGE",
+                "value": {
+                    "0": 1,
+                    "1": 1023
+                }
+            },
+            {
+                "name": "ALPHA_BITS",
+                "value": 8
+            },
+            {
+                "name": "BLUE_BITS",
+                "value": 8
+            },
+            {
+                "name": "DEPTH_BITS",
+                "value": 24
+            },
+            {
+                "name": "GREEN_BITS",
+                "value": 8
+            },
+            {
+                "name": "MAX_3D_TEXTURE_SIZE",
+                "value": 2048
+            },
+            {
+                "name": "MAX_ARRAY_TEXTURE_LAYERS",
+                "value": 2048
+            },
+            {
+                "name": "MAX_COLOR_ATTACHMENTS",
+                "value": 8
+            },
+            {
+                "name": "MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS",
+                "value": 230400
+            },
+            {
+                "name": "MAX_COMBINED_TEXTURE_IMAGE_UNITS",
+                "value": 96
+            },
+            {
+                "name": "MAX_COMBINED_UNIFORM_BLOCKS",
+                "value": 84
+            },
+            {
+                "name": "MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS",
+                "value": 230400
+            },
+            {
+                "name": "MAX_CUBE_MAP_TEXTURE_SIZE",
+                "value": 8192
+            },
+            {
+                "name": "MAX_DRAW_BUFFERS",
+                "value": 8
+            },
+            {
+                "name": "MAX_FRAGMENT_INPUT_COMPONENTS",
+                "value": 128
+            },
+            {
+                "name": "MAX_FRAGMENT_UNIFORM_BLOCKS",
+                "value": 14
+            },
+            {
+                "name": "MAX_FRAGMENT_UNIFORM_COMPONENTS",
+                "value": 1024
+            },
+            {
+                "name": "MAX_FRAGMENT_UNIFORM_VECTORS",
+                "value": 256
+            },
+            {
+                "name": "MAX_PROGRAM_TEXEL_OFFSET",
+                "value": 7
+            },
+            {
+                "name": "MAX_RENDERBUFFER_SIZE",
+                "value": 16384
+            },
+            {
+                "name": "MAX_SAMPLES",
+                "value": 4
+            },
+            {
+                "name": "MAX_TEXTURE_IMAGE_UNITS",
+                "value": 16
+            },
+            {
+                "name": "MAX_TEXTURE_LOD_BIAS",
+                "value": 16
+            },
+            {
+                "name": "MAX_TEXTURE_SIZE",
+                "value": 8192
+            },
+            {
+                "name": "MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS",
+                "value": 128
+            },
+            {
+                "name": "MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS",
+                "value": 4
+            },
+            {
+                "name": "MAX_TRANSFORM_FEEDBACK_SEPARATE_COMPONENTS",
+                "value": 4
+            },
+            {
+                "name": "MAX_UNIFORM_BLOCK_SIZE",
+                "value": 65536
+            },
+            {
+                "name": "MAX_UNIFORM_BUFFER_BINDINGS",
+                "value": 84
+            },
+            {
+                "name": "MAX_VARYING_COMPONENTS",
+                "value": 124
+            },
+            {
+                "name": "MAX_VARYING_VECTORS",
+                "value": 31
+            },
+            {
+                "name": "MAX_VERTEX_ATTRIBS",
+                "value": 32
+            },
+            {
+                "name": "MAX_VERTEX_OUTPUT_COMPONENTS",
+                "value": 128
+            },
+            {
+                "name": "MAX_VERTEX_TEXTURE_IMAGE_UNITS",
+                "value": 16
+            },
+            {
+                "name": "MAX_VERTEX_UNIFORM_BLOCKS",
+                "value": 14
+            },
+            {
+                "name": "MAX_VERTEX_UNIFORM_COMPONENTS",
+                "value": 1024
+            },
+            {
+                "name": "MAX_VERTEX_UNIFORM_VECTORS",
+                "value": 256
+            },
+            {
+                "name": "MAX_VIEWPORT_DIMS",
+                "value": {
+                    "0": 16384,
+                    "1": 16384
+                }
+            },
+            {
+                "name": "MIN_PROGRAM_TEXEL_OFFSET",
+                "value": -8
+            },
+            {
+                "name": "RED_BITS",
+                "value": 8
+            },
+            {
+                "name": "RENDERER",
+                "value": "WebKit WebGL"
+            },
+            {
+                "name": "SHADING_LANGUAGE_VERSION",
+                "value": "WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)"
+            },
+            {
+                "name": "STENCIL_BITS",
+                "value": 8
+            },
+            {
+                "name": "UNIFORM_BUFFER_OFFSET_ALIGNMENT",
+                "value": 32
+            },
+            {
+                "name": "VENDOR",
+                "value": "WebKit"
+            },
+            {
+                "name": "VERSION",
+                "value": "WebGL 2.0 (OpenGL ES 3.0 Chromium)"
+            }
+        ],
+        "shaiderPrecisionFormat": "highp/highp",
+        "supportedFunctions": [
+            {
+                "name": "beginQuery",
+                "supported": true
+            },
+            {
+                "name": "beginTransformFeedback",
+                "supported": true
+            },
+            {
+                "name": "bindBufferBase",
+                "supported": true
+            },
+            {
+                "name": "bindBufferRange",
+                "supported": true
+            },
+            {
+                "name": "bindSampler",
+                "supported": true
+            },
+            {
+                "name": "bindTransformFeedback",
+                "supported": true
+            },
+            {
+                "name": "bindVertexArray",
+                "supported": true
+            },
+            {
+                "name": "blitFramebuffer",
+                "supported": true
+            },
+            {
+                "name": "clearBufferfi",
+                "supported": true
+            },
+            {
+                "name": "clearBufferfv",
+                "supported": true
+            },
+            {
+                "name": "clearBufferiv",
+                "supported": true
+            },
+            {
+                "name": "clearBufferuiv",
+                "supported": true
+            },
+            {
+                "name": "clientWaitSync",
+                "supported": true
+            },
+            {
+                "name": "compressedTexImage3D",
+                "supported": true
+            },
+            {
+                "name": "compressedTexSubImage3D",
+                "supported": true
+            },
+            {
+                "name": "copyBufferSubData",
+                "supported": true
+            },
+            {
+                "name": "copyTexSubImage3D",
+                "supported": true
+            },
+            {
+                "name": "createQuery",
+                "supported": true
+            },
+            {
+                "name": "createSampler",
+                "supported": true
+            },
+            {
+                "name": "createTransformFeedback",
+                "supported": true
+            },
+            {
+                "name": "createVertexArray",
+                "supported": true
+            },
+            {
+                "name": "deleteQuery",
+                "supported": true
+            },
+            {
+                "name": "deleteSampler",
+                "supported": true
+            },
+            {
+                "name": "deleteSync",
+                "supported": true
+            },
+            {
+                "name": "deleteTransformFeedback",
+                "supported": true
+            },
+            {
+                "name": "deleteVertexArray",
+                "supported": true
+            },
+            {
+                "name": "drawArraysInstanced",
+                "supported": true
+            },
+            {
+                "name": "drawBuffers",
+                "supported": true
+            },
+            {
+                "name": "drawElementsInstanced",
+                "supported": true
+            },
+            {
+                "name": "drawRangeElements",
+                "supported": true
+            },
+            {
+                "name": "endQuery",
+                "supported": true
+            },
+            {
+                "name": "endTransformFeedback",
+                "supported": true
+            },
+            {
+                "name": "fenceSync",
+                "supported": true
+            },
+            {
+                "name": "framebufferTextureLayer",
+                "supported": true
+            },
+            {
+                "name": "getActiveUniformBlockName",
+                "supported": true
+            },
+            {
+                "name": "getActiveUniformBlockParameter",
+                "supported": true
+            },
+            {
+                "name": "getActiveUniforms",
+                "supported": true
+            },
+            {
+                "name": "getBufferSubData",
+                "supported": true
+            },
+            {
+                "name": "getFragDataLocation",
+                "supported": true
+            },
+            {
+                "name": "getIndexedParameter",
+                "supported": true
+            },
+            {
+                "name": "getInternalformatParameter",
+                "supported": true
+            },
+            {
+                "name": "getQuery",
+                "supported": true
+            },
+            {
+                "name": "getQueryParameter",
+                "supported": true
+            },
+            {
+                "name": "getSamplerParameter",
+                "supported": true
+            },
+            {
+                "name": "getSyncParameter",
+                "supported": true
+            },
+            {
+                "name": "getTransformFeedbackVarying",
+                "supported": true
+            },
+            {
+                "name": "getUniformBlockIndex",
+                "supported": true
+            },
+            {
+                "name": "getUniformIndices",
+                "supported": true
+            },
+            {
+                "name": "invalidateFramebuffer",
+                "supported": true
+            },
+            {
+                "name": "invalidateSubFramebuffer",
+                "supported": true
+            },
+            {
+                "name": "isQuery",
+                "supported": true
+            },
+            {
+                "name": "isSampler",
+                "supported": true
+            },
+            {
+                "name": "isSync",
+                "supported": true
+            },
+            {
+                "name": "isTransformFeedback",
+                "supported": true
+            },
+            {
+                "name": "isVertexArray",
+                "supported": true
+            },
+            {
+                "name": "pauseTransformFeedback",
+                "supported": true
+            },
+            {
+                "name": "readBuffer",
+                "supported": true
+            },
+            {
+                "name": "renderbufferStorageMultisample",
+                "supported": true
+            },
+            {
+                "name": "resumeTransformFeedback",
+                "supported": true
+            },
+            {
+                "name": "samplerParameterf",
+                "supported": true
+            },
+            {
+                "name": "samplerParameteri",
+                "supported": true
+            },
+            {
+                "name": "texImage3D",
+                "supported": true
+            },
+            {
+                "name": "texStorage2D",
+                "supported": true
+            },
+            {
+                "name": "texStorage3D",
+                "supported": true
+            },
+            {
+                "name": "texSubImage3D",
+                "supported": true
+            },
+            {
+                "name": "transformFeedbackVaryings",
+                "supported": true
+            },
+            {
+                "name": "uniform1ui",
+                "supported": true
+            },
+            {
+                "name": "uniform1uiv",
+                "supported": true
+            },
+            {
+                "name": "uniform2ui",
+                "supported": true
+            },
+            {
+                "name": "uniform2uiv",
+                "supported": true
+            },
+            {
+                "name": "uniform3ui",
+                "supported": true
+            },
+            {
+                "name": "uniform3uiv",
+                "supported": true
+            },
+            {
+                "name": "uniform4ui",
+                "supported": true
+            },
+            {
+                "name": "uniform4uiv",
+                "supported": true
+            },
+            {
+                "name": "uniformBlockBinding",
+                "supported": true
+            },
+            {
+                "name": "uniformMatrix2x3fv",
+                "supported": true
+            },
+            {
+                "name": "uniformMatrix2x4fv",
+                "supported": true
+            },
+            {
+                "name": "uniformMatrix3x2fv",
+                "supported": true
+            },
+            {
+                "name": "uniformMatrix3x4fv",
+                "supported": true
+            },
+            {
+                "name": "uniformMatrix4x2fv",
+                "supported": true
+            },
+            {
+                "name": "uniformMatrix4x3fv",
+                "supported": true
+            },
+            {
+                "name": "vertexAttribDivisor",
+                "supported": true
+            },
+            {
+                "name": "vertexAttribI4i",
+                "supported": true
+            },
+            {
+                "name": "vertexAttribI4iv",
+                "supported": true
+            },
+            {
+                "name": "vertexAttribI4ui",
+                "supported": true
+            },
+            {
+                "name": "vertexAttribI4uiv",
+                "supported": true
+            },
+            {
+                "name": "vertexAttribIPointer",
+                "supported": true
+            },
+            {
+                "name": "waitSync",
+                "supported": true
+            }
+        ],
+        "textureMaxAnisotropyExt": 16
+    },
+    "webgl_noice_enable": false,
+    "webgl_noise_enable": false,
+    "webgl_noise_value": 51.675,
+    "webrtc": {
+        "enable": true,
+        "mode": "alerted",
+        "should_fill_empty_ice_list": true
+    }
+}

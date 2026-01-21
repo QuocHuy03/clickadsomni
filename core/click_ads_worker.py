@@ -70,23 +70,42 @@ class ClickAdsWorker(QThread):
                 self.log(f"IP Check failed: {e}")
             # ----------------
             
-            # Parse Data
-
-            targets = []
+            # Parse Data - Extract keywords and domains separately
+            keywords = []
+            domains = []
+            
             for line in self.data_list.split('\n'):
                 if '|' in line:
                     parts = line.split('|')
-                    targets.append((parts[0].strip(), parts[1].strip()))
+                    keyword = parts[0].strip()
+                    domain = parts[1].strip()
+                    if keyword not in keywords:
+                        keywords.append(keyword)
+                    if domain not in domains:
+                        domains.append(domain)
             
-            if not targets:
-                self.log("No valid targets (keyword|domain) found.")
+            if not keywords or not domains:
+                self.log("No valid keywords or domains found.")
                 return
 
             while self.is_running:
-                # Pick a random target
-                keyword, target_domain = random.choice(targets)
-                self.log(f"Processing: {keyword} -> {target_domain}")
+                # Pick a random keyword (can match multiple domains)
+                keyword = random.choice(keywords)
+                self.log(f"Processing keyword: {keyword} (will match domains: {', '.join(domains)})")
                 self.update_action(f"Search: {keyword}")
+                
+                # Clear browsing data before new search
+                try:
+                    self.log("Clearing browsing data before search...")
+                    driver.execute_cdp_cmd("Network.clearBrowserCache", {})
+                    driver.execute_cdp_cmd("Network.clearBrowserCookies", {})
+                    driver.execute_cdp_cmd("Storage.clearDataForOrigin", {
+                        "origin": "*",
+                        "storageTypes": "all"
+                    })
+                    self.log("Browsing data cleared.")
+                except Exception as e:
+                    self.log(f"Could not clear data: {e}")
                 
                 # 1. Open Google
                 try:
@@ -131,50 +150,63 @@ class ClickAdsWorker(QThread):
                     self.log(f"Search error: {e}")
                     continue
 
-                # 3. Analyze Ads
+                # 3. Analyze Ads - Check ALL domains, not just one
                 self.status_signal.emit("Scanning Ads...")
-                found_click = False
+                clicks_made = 0
+                max_clicks_per_search = random.randint(1, min(3, len(domains)))  # Click 1-3 different domains
                 
                 try:
-                    # Logic to find ads matching domain
+                    # Logic to find ads matching ANY domain from the list
                     # User Xpath: (//div[@aria-label="Ads"]//div[@class='uEierd']//a[contains(@class, "cz3goc")])[idnex]
                     # Also check data-pcu
                     
                     ad_elements = driver.find_elements(By.XPATH, "//div[@aria-label='Ads']//div[contains(@class, 'uEierd')]")
                     self.log(f"Found {len(ad_elements)} ads on page.")
                     
+                    clicked_domains = []  # Track which domains we've clicked
+                    
                     for ad in ad_elements:
-                        if not self.is_running: break
+                        if not self.is_running or clicks_made >= max_clicks_per_search: 
+                            break
                         try:
-                            # Check for link with domain
+                            # Check for link with ANY domain from our list
                             links = ad.find_elements(By.TAG_NAME, "a")
                             valid_link = None
+                            matched_domain = None
                             
                             for link in links:
                                 href = link.get_attribute("href")
                                 data_pcu = link.get_attribute("data-pcu")
                                 displayed_url = link.text
                                 
-                                # Check if target domain is in href, data-pcu, or visible text
-                                if target_domain in str(href) or target_domain in str(data_pcu) or target_domain in displayed_url:
-                                    valid_link = link
+                                # Check if ANY domain from our list matches
+                                for domain in domains:
+                                    if domain in clicked_domains:  # Skip already clicked domains
+                                        continue
+                                    if domain in str(href) or domain in str(data_pcu) or domain in displayed_url:
+                                        valid_link = link
+                                        matched_domain = domain
+                                        break
+                                
+                                if valid_link:
                                     break
                             
-                            if valid_link:
-                                self.log(f"Found target ad for {target_domain}")
-                                self.update_action("Clicking Ad")
+                            if valid_link and matched_domain:
+                                self.log(f"Found target ad for {matched_domain}")
+                                self.update_action(f"Clicking Ad: {matched_domain}")
                                 
                                 # Scroll to element before clicking
                                 try:
-                                    driver.execute_script("arguments[0].scrollIntoView({block: 'center', inline: 'nearest', behavior: 'smooth'});", valid_link)
-                                    self.interruptible_sleep(random.uniform(1, 2))
+                                    driver.execute_script("arguments[0].scrollIntoView({behavior: 'smooth', block: 'center'});", valid_link)
+                                    self.interruptible_sleep(random.uniform(0.5, 1.5))
                                 except:
                                     pass
                                 
-                                # Click
                                 valid_link.click()
-                                found_click = True
-                                break
+                                clicks_made += 1
+                                clicked_domains.append(matched_domain)
+                                self.log(f"Clicked ad for {matched_domain} ({clicks_made}/{max_clicks_per_search})")
+                                self.interruptible_sleep(random.uniform(2, 4))
                                 
                         except Exception as e:
                             print(f"Ad check error: {e}")
@@ -182,18 +214,14 @@ class ClickAdsWorker(QThread):
                 except Exception as e:
                     self.log(f"Ad scan error: {e}")
                 
-                if found_click:
+                # 4. Browse (scroll + random click)
+                if clicks_made > 0:
+                    self.log(f"Clicked {clicks_made} different domain(s): {', '.join(clicked_domains)}")
                     self.status_signal.emit("Browsing Site...")
-                    self.interruptible_sleep(random.uniform(5, 8))
-                    
-                    # Scroll & Interact
                     self.perform_random_scrolls_and_clicks(driver)
-                    
-                    self.log("Finished Site Interaction")
                 else:
-                    self.log("Target domain not found in ads.")
-                
-                self.interruptible_sleep(random.uniform(3, 6))
+                    self.log("No matching ads found for this keyword, moving to next search.")
+                    self.interruptible_sleep(random.uniform(3, 5))
 
         except Exception as e:
             self.log(f"Worker Error: {e}")
@@ -207,14 +235,25 @@ class ClickAdsWorker(QThread):
         start_time = time.time()
         
         while self.is_running and (time.time() - start_time) < self.scroll_duration:
-            # Scroll
+            # Smooth Scroll
             direction = random.choice(["up", "down", "down", "down"])
             if direction == "down":
                 scroll_amount = random.randint(300, 700)
-                driver.execute_script(f"window.scrollBy(0, {scroll_amount})")
+                # Smooth scroll by breaking into smaller increments
+                steps = random.randint(15, 30)
+                for i in range(steps):
+                    if not self.is_running:
+                        break
+                    driver.execute_script(f"window.scrollBy(0, {scroll_amount // steps})")
+                    time.sleep(random.uniform(0.02, 0.05))
             else:
                 scroll_amount = random.randint(200, 500)
-                driver.execute_script(f"window.scrollBy(0, -{scroll_amount})")
+                steps = random.randint(15, 30)
+                for i in range(steps):
+                    if not self.is_running:
+                        break
+                    driver.execute_script(f"window.scrollBy(0, -{scroll_amount // steps})")
+                    time.sleep(random.uniform(0.02, 0.05))
             
             self.interruptible_sleep(random.uniform(1, 3))
             
@@ -238,14 +277,6 @@ class ClickAdsWorker(QThread):
                     if clickable:
                         target = random.choice(clickable)
                         self.log("Clicking internal link...")
-                        # Open in new tab or same? Let's just click.
-                        # Actually if we click we might leave the page. 
-                        # If we leave the page, we should go back or continue browsing there.
-                        # For simplicity, we just scroll mostly.
-                        # If we click, let's try to ensure it opens in new tab or we handle navigation.
-                        # Simplest: just scroll for now as per "scroll chuột lên xuống... click random vào web"
-                        # If he says "click random vào web", it implies internal navigation.
-                        
                         target.click()
                         self.interruptible_sleep(random.uniform(3, 5))
                 except:

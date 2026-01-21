@@ -68,16 +68,8 @@ class BrowserManager:
             if not files:
                 return None
                 
-            files.sort() # Ensure deterministic order
-            
-            # Select file based on profile_id (numeric part)
-            # Ensure profile_id is int-convertible, else hash it
-            try:
-                idx = int(profile_id)
-            except:
-                idx = hash(str(profile_id))
-            
-            selected_file = files[abs(idx) % len(files)]
+            # Random selection for diverse fingerprints
+            selected_file = random.choice(files)
             path = os.path.join(self.profiles_individual_dir, selected_file)
             
             with open(path, 'r', encoding='utf-8') as f:
