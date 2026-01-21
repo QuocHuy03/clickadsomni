@@ -81,12 +81,22 @@ class BrowserManager:
             path = os.path.join(self.profiles_individual_dir, selected_file)
             
             with open(path, 'r', encoding='utf-8') as f:
-                return json.load(f)
+                content = f.read().strip()
+                
+            # Parse JSON
+            data = json.loads(content)
+            
+            # If JSON doesn't have 'gologin' key at root, wrap the entire data in it
+            if 'gologin' not in data:
+                print(f"[{profile_id}] Fingerprint loaded from {selected_file}, wrapping in gologin structure")
+                return {'gologin': data}
+            else:
+                return data
         except Exception as e:
             print(f"[{profile_id}] Error loading fingerprint: {e}")
             return None
 
-    def prepare_profile(self, profile_id, proxy=None, user_agent=None, timezone_id=None, lat=None, lon=None):
+    def prepare_profile(self, profile_id, proxy=None, user_agent=None, timezone_id=None, lat=None, lon=None, fingerprint_data=None):
         """Copy zero_profile and inject preferences."""
         profile_path = os.path.join(self.base_profile_dir, f'profile_{profile_id}')
         
@@ -115,6 +125,13 @@ class BrowserManager:
             
             # Ensure keys
             if 'gologin' not in prefs: prefs['gologin'] = {}
+            
+            # --- INJECT FULL FINGERPRINT DATA ---
+            if fingerprint_data and 'gologin' in fingerprint_data:
+                # Merge logic: We want to overwrite prefs['gologin'] with fingerprint_data['gologin']
+                # But we should be careful not to lose anything critical if it exists and isn't in fingerprint (unlikely for gologin)
+                # For now, let's update.
+                prefs['gologin'].update(fingerprint_data['gologin'])
             
             # Inject Proxy
             if proxy:
@@ -146,10 +163,10 @@ class BrowserManager:
                      "latitude": lat, "longitude": lon, "accuracy": 100, "mode": "manual"
                 }
 
-            # Inject UA
+            # Inject UA (Override if provided specifically, otherwise let fingerprint stand)
             if user_agent:
                  prefs['gologin']['userAgent'] = user_agent
-
+            
             # Save
             with open(prefs_file, 'w', encoding='utf-8') as f:
                 json.dump(prefs, f, indent=2)
@@ -174,7 +191,7 @@ class BrowserManager:
         lat = ip_info.get('lat') if ip_info else None
         lon = ip_info.get('lon') if ip_info else None
         
-        # 2. Key Step: Load Individual Fingerprint (Desktop) OR Random Mobile UA
+        # 2. Key Step: Load Individual Fingerprint
         selected_ua = None
         is_mobile = False
         scale = 1.0
@@ -183,35 +200,36 @@ class BrowserManager:
              scale = window_args.get('scale', 1.0)
              is_mobile = window_args.get('is_mobile', False)
         
-        # Load Fingerprint from file (for Desktop details mostly)
+        # Load Fingerprint from file and use its UA
         fingerprint = self.get_fingerprint(profile_id)
-        if fingerprint:
-            # If we are NOT mobile, use the UA from the file
-            if not is_mobile:
-                selected_ua = fingerprint.get('navigator', {}).get('userAgent')
+        if fingerprint and 'gologin' in fingerprint:
+            # Always use the UA from the fingerprint JSON file
+            selected_ua = fingerprint['gologin'].get('userAgent')
+            if not selected_ua:
+                 selected_ua = fingerprint['gologin'].get('navigator', {}).get('userAgent')
+            
+            if selected_ua:
                 print(f"[{profile_id}] Using Fingerprint UA: {selected_ua}")
+            
+            # Check for resolution in fingerprint (if present in gologin section)
+            # In the sample, it was screenWidth/screenHeight at root['gologin']
+            try:
+                w = fingerprint['gologin'].get('screenWidth')
+                h = fingerprint['gologin'].get('screenHeight')
                 
-                # Check for resolution in fingerprint
-                res = fingerprint.get('navigator', {}).get('resolution')
-                if res and 'x' in res:
-                    try:
-                        w, h = map(int, res.split('x'))
-                        if window_args is None: window_args = {}
-                        # Only override if not set by window_args logic (optional, but requested to use params)
-                        # We'll trust user table/MainWindow settings for window SIZE (view), 
-                        # but maybe we should match it? 
-                        # User usually sets window size in UI for *viewing*. The *fingerprint* resolution is implicit.
-                        pass 
-                    except:
-                        pass
-        
-        # If Mobile Mode is ON, overriding UA with Mobile One
-        if is_mobile:
-            selected_ua = random.choice(self.MOBILE_USER_AGENTS)
-            print(f"[{profile_id}] Using Mobile UA: {selected_ua}")
+                if w and h:
+                    if window_args is None: window_args = {}
+                    # Only override if not set by window_args logic (optional, but requested to use params)
+                    # We'll trust user table/MainWindow settings for window SIZE (view), 
+                    # but maybe we should match it? 
+                    # User usually sets window size in UI for *viewing*. The *fingerprint* resolution is implicit.
+                    pass 
+            except:
+                pass
 
         # 3. Prepare Profile (Copy & Inject)
-        self.prepare_profile(profile_id, proxy, selected_ua, timezone, lat, lon)
+        # Pass fingerprint data to be injected into Preferences
+        self.prepare_profile(profile_id, proxy, selected_ua, timezone, lat, lon, fingerprint_data=fingerprint)
 
         # 4. Launch Options
         options = webdriver.ChromeOptions()
@@ -270,6 +288,40 @@ class BrowserManager:
                     })
                 """
             })
+            
+            # Clear browsing data for fresh start
+            try:
+                print(f"[{profile_id}] Clearing browsing data...")
+                driver.execute_cdp_cmd("Network.clearBrowserCache", {})
+                driver.execute_cdp_cmd("Network.clearBrowserCookies", {})
+                # Clear storage data
+                driver.execute_cdp_cmd("Storage.clearDataForOrigin", {
+                    "origin": "*",
+                    "storageTypes": "all"
+                })
+                print(f"[{profile_id}] Browsing data cleared.")
+            except Exception as e:
+                print(f"[{profile_id}] Could not clear browsing data: {e}")
+            
+            # Close all old tabs and open fresh new tab
+            try:
+                print(f"[{profile_id}] Closing old tabs...")
+                # Get all window handles
+                all_handles = driver.window_handles
+                
+                # If there are multiple tabs, close all except the first one
+                if len(all_handles) > 1:
+                    for handle in all_handles[1:]:
+                        driver.switch_to.window(handle)
+                        driver.close()
+                    # Switch back to the first tab
+                    driver.switch_to.window(all_handles[0])
+                
+                # Navigate to blank page to clear any content
+                driver.get("about:blank")
+                print(f"[{profile_id}] Old tabs closed, ready for fresh start.")
+            except Exception as e:
+                print(f"[{profile_id}] Could not close old tabs: {e}")
             
             # Position Window
             if window_args:

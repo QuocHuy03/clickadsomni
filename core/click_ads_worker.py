@@ -164,6 +164,13 @@ class ClickAdsWorker(QThread):
                                 self.log(f"Found target ad for {target_domain}")
                                 self.update_action("Clicking Ad")
                                 
+                                # Scroll to element before clicking
+                                try:
+                                    driver.execute_script("arguments[0].scrollIntoView({block: 'center', inline: 'nearest', behavior: 'smooth'});", valid_link)
+                                    self.interruptible_sleep(random.uniform(1, 2))
+                                except:
+                                    pass
+                                
                                 # Click
                                 valid_link.click()
                                 found_click = True

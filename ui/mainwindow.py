@@ -296,7 +296,7 @@ class MainWindow(QMainWindow):
                     return data
         except:
             pass
-        return {"names": {}, "count": 5, "proxies": {}, "cookies": {}}
+        return {"names": {}, "count": 0, "proxies": {}, "cookies": {}}
 
     def save_data(self):
         try:
@@ -489,13 +489,17 @@ class MainWindow(QMainWindow):
         self.profile_count += 1
         self.table.setRowCount(self.profile_count)
         
-        # Generate Name based on setting
-        import random
-        vn_names = ["Nguyễn Văn", "Trần Thị", "Lê Văn", "Phạm Thị", "Hoàng Văn", "Vũ Thị"]
-        en_names = ["John", "Jane", "Michael", "Emily", "Robert", "Sarah"]
+        # Get name from fingerprint JSON file
+        from core.browser_manager import BrowserManager
+        browser_manager = BrowserManager()
+        fingerprint = browser_manager.get_fingerprint(str(self.profile_count))
         
-        pool = vn_names if getattr(self, "name_lang", "English") == "Vietnamese" else en_names
-        name = f"{random.choice(pool)} {random.randint(100, 999)}"
+        if fingerprint and 'gologin' in fingerprint:
+            # Use the name from JSON file
+            name = fingerprint['gologin'].get('name', f"Profile {self.profile_count}")
+        else:
+            # Fallback if JSON doesn't have name
+            name = f"Profile {self.profile_count}"
         
         self.profile_names[str(self.profile_count)] = name
 
