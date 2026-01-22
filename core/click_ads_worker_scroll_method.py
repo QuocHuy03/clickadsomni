@@ -80,8 +80,12 @@
                         try:
                             target.click()
                         except:
-                            # Fallback to JS click
-                            page.evaluate("(element) => element.click()", target)
+                            # Fallback to JS click using locator's evaluate method
+                            try:
+                                target.evaluate("el => el.click()")
+                            except:
+                                # Last resort: try force click
+                                target.click(force=True)
                         
                         # Wait after click
                         elapsed = time.time() - start_time

@@ -57,6 +57,18 @@ class BrowserManager:
         except Exception as e:
             print(f"Error fetching IP info: {e}")
         return None
+    
+    def test_proxy_connection(self, proxy):
+        """Test if proxy is working by trying to connect"""
+        if not proxy or not proxy.strip():
+            return True  # No proxy is valid
+        
+        try:
+            proxies = {'http': f'http://{proxy}', 'https': f'http://{proxy}'}
+            resp = requests.get("http://ip-api.com/json", proxies=proxies, timeout=5)
+            return resp.status_code == 200
+        except:
+            return False
 
     def get_fingerprint(self, profile_id, device_type="PC"):
         """Load consistent fingerprint from profiles_individual based on device type."""
@@ -130,20 +142,51 @@ class BrowserManager:
             if fingerprint_data and 'gologin' in fingerprint_data:
                 prefs['gologin'].update(fingerprint_data['gologin'])
             
-            # Inject Proxy
-            if proxy:
+            # Inject Proxy (only if proxy is provided)
+            if proxy and proxy.strip():
                 parts = proxy.split(':')
-                formatted_proxy = ""
-                if len(parts) == 2:
-                    formatted_proxy = f"http://{proxy}"
-                elif len(parts) == 4:
-                    formatted_proxy = f"http://{parts[2]}:{parts[3]}@{parts[0]}:{parts[1]}"
+                proxy_host = ""
+                proxy_port = ""
                 
-                if formatted_proxy:
+                if len(parts) == 2:
+                    # Format: IP:Port
+                    proxy_host = parts[0]
+                    proxy_port = parts[1]
+                elif len(parts) == 4:
+                    # Format: IP:Port:User:Pass
+                    proxy_host = parts[0]
+                    proxy_port = parts[1]
+                    # Note: Chrome command line doesn't support auth, will need to handle separately
+                
+                if proxy_host and proxy_port:
+                    # Set Chrome proxy preferences (standard format)
+                    if 'profile' not in prefs:
+                        prefs['profile'] = {}
+                    if 'default_content_settings' not in prefs:
+                        prefs['default_content_settings'] = {}
+                    
+                    # Set proxy in Chrome preferences
+                    prefs['profile']['default_content_settings'] = prefs.get('profile', {}).get('default_content_settings', {})
+                    
+                    # Chrome proxy settings
+                    proxy_config = {
+                        "mode": "fixed_servers",
+                        "server": f"{proxy_host}:{proxy_port}"
+                    }
+                    
+                    # Set in both gologin format (for compatibility) and Chrome format
                     prefs['gologin']['proxy'] = {
                         "mode": "fixed_servers",
-                        "server": formatted_proxy
+                        "server": f"http://{proxy_host}:{proxy_port}"
                     }
+                    
+                    # Also set Chrome's proxy preferences
+                    if 'proxy' not in prefs:
+                        prefs['proxy'] = {}
+                    prefs['proxy']['mode'] = 'fixed_servers'
+                    prefs['proxy']['server'] = f"{proxy_host}:{proxy_port}"
+                    
+                    print(f"[{profile_id}] Proxy configured: {proxy_host}:{proxy_port}")
             
             # Inject Timezone
             if timezone_id:
@@ -173,10 +216,42 @@ class BrowserManager:
             print(f"[{profile_id}] Error preparing profile prefs: {e}")
             return False
 
-    def start_browser(self, profile_id, proxy=None, cookie=None, window_args=None, profile_name=None):
-        """Start browser with Playwright using GoLogin Chrome."""
+    def start_browser(self, profile_id, proxy=None, cookie=None, window_args=None, profile_name=None, proxy_service_config=None, on_proxy_failed=None):
+        """Start browser with Playwright using GoLogin Chrome.
+        
+        Args:
+            profile_id: Profile ID
+            proxy: Proxy string (IP:Port)
+            cookie: Cookie string
+            window_args: Window arguments
+            profile_name: Profile name
+            proxy_service_config: Dict with proxy service config (for auto-retry)
+            on_proxy_failed: Callback function when proxy fails (profile_id, old_proxy) -> new_proxy or None
+        """
         if profile_id in self.pages:
             return True, "Already Running"
+
+        # Test proxy connection first
+        if proxy and proxy.strip():
+            print(f"[{profile_id}] Testing proxy connection: {proxy[:50]}...")
+            if not self.test_proxy_connection(proxy):
+                print(f"[{profile_id}] ⚠️ Proxy connection failed: {proxy[:50]}...")
+                # Try to get new proxy if callback is provided
+                if on_proxy_failed:
+                    try:
+                        new_proxy = on_proxy_failed(profile_id, proxy)
+                        if new_proxy:
+                            print(f"[{profile_id}] ✅ Got new proxy: {new_proxy[:50]}...")
+                            proxy = new_proxy
+                        else:
+                            print(f"[{profile_id}] ⚠️ No new proxy available. Running without proxy.")
+                            proxy = None
+                    except Exception as e:
+                        print(f"[{profile_id}] Error getting new proxy: {e}. Running without proxy.")
+                        proxy = None
+                else:
+                    print(f"[{profile_id}] ⚠️ No proxy service config. Running without proxy.")
+                    proxy = None
 
         # Fetch IP Info
         print(f"[{profile_id}] Fetching IP Info...")
@@ -213,6 +288,15 @@ class BrowserManager:
         profile_path = os.path.join(self.base_profile_dir, f'profile_{profile_id}')
         
         try:
+            # Parse proxy for launch args
+            proxy_server = None
+            if proxy:
+                parts = proxy.split(':')
+                if len(parts) >= 2:
+                    proxy_host = parts[0]
+                    proxy_port = parts[1]
+                    proxy_server = f"{proxy_host}:{proxy_port}"
+            
             # Launch args (without --user-data-dir)
             launch_args = [
                 "--restore-last-session",
@@ -223,6 +307,11 @@ class BrowserManager:
                 "--disable-notifications",
                 "--disable-blink-features=AutomationControlled",
             ]
+            
+            # Add proxy to launch args if available
+            if proxy_server:
+                launch_args.append(f"--proxy-server=http://{proxy_server}")
+                print(f"[{profile_id}] Using proxy via launch args: {proxy_server}")
             
             if timezone:
                 launch_args.append(f"--timezone={timezone}")

@@ -6,8 +6,8 @@
   },
   "count": 3,
   "proxies": {
-    "1": "",
-    "2": "",
+    "1": "171.250.18.59:30824",
+    "2": "1.55.221.207:14762",
     "3": ""
   },
   "cookies": {
@@ -15,18 +15,25 @@
     "2": "",
     "3": ""
   },
+  "proxy_services": {},
   "ui_lang": "English",
   "name_lang": "English",
   "schedule_enabled": false,
   "schedule_time": "09:00",
   "schedule_daily": true,
   "schedule_last_run": null,
-  "click_ads_data": "diệt mối đà nẵng|https://dietcontrungsaonam.com\ndiệt mối đà nẵng|https://dietcontrungvietnhat.com",
+  "click_ads_data": "diệt mối|https://dietcontrungsaonam.com\ndiệt mối|https://dietcontrungvietnhat.com",
   "click_ads_settings": {
     "device_type": "Mobile",
     "scroll_duration": 10
   },
   "capsolver_api_key": "CAP-5016D3D16B9EA5B0FAD875B86AFE89A8A9F875D0CA1F378848BB392E1D0E6CBA",
+  "proxy_service_type": "KiotProxy",
+  "proxy_api_key": "K00e86c5298ae46b29c975fb991d5839c",
+  "proxy_region": "random",
+  "proxy_province_id": -1,
+  "proxy_auto_rotate": true,
+  "proxy_rotate_interval": 30,
   "settings": {
     "width": 500,
     "height": 600,

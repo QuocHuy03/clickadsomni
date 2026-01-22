@@ -2,7 +2,7 @@ from PyQt5.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                              QPushButton, QTableWidget, QTableWidgetItem, QLabel, 
                              QLineEdit, QTextEdit, QHeaderView, QGroupBox, QMessageBox,
                              QSpinBox, QDoubleSpinBox, QCheckBox, QTabWidget, QComboBox,
-                             QTimeEdit)
+                             QTimeEdit, QDialog, QDialogButtonBox)
 from PyQt5.QtCore import pyqtSlot, Qt, QTimer
 
 from core.click_ads_worker import ClickAdsWorker
@@ -22,8 +22,9 @@ class MainWindow(QMainWindow):
         self.profile_names = data.get("names", {})
         self.profile_proxies = data.get("proxies", {})
         self.profile_cookies = data.get("cookies", {}) # Load cookies
+        self.profile_proxy_services = data.get("proxy_services", {})  # Proxy service config per profile
         self.profile_count = data.get("count", 5)
-        self.profile_settings = data.get("settings", {"width": 500, "height": 600, "scale": 0.7, "is_mobile": False})
+        self.profile_settings = data.get("settings", {"width": 500, "height": 600, "scale": 0.7})
         self.click_ads_data = data.get("click_ads_data", "")
         self.click_ads_settings = data.get("click_ads_settings", {"device_type": "PC", "scroll_duration": 10})
         
@@ -37,6 +38,14 @@ class MainWindow(QMainWindow):
         # CapSolver API Key
         self.capsolver_api_key = data.get("capsolver_api_key", "")
         print(f"[DEBUG MAINWINDOW] Loaded CapSolver API key from file: '{self.capsolver_api_key[:20] if self.capsolver_api_key else 'EMPTY'}...'")
+
+        # Proxy Service Settings
+        self.proxy_service_type = data.get("proxy_service_type", "None")
+        self.proxy_api_key = data.get("proxy_api_key", "")
+        self.proxy_region = data.get("proxy_region", "random")
+        self.proxy_province_id = data.get("proxy_province_id", -1)
+        self.proxy_auto_rotate = data.get("proxy_auto_rotate", False)
+        self.proxy_rotate_interval = data.get("proxy_rotate_interval", 30)
 
 
         # Central Widget
@@ -175,10 +184,6 @@ class MainWindow(QMainWindow):
         self.scale_spin.setSingleStep(0.1)
         self.scale_spin.setValue(self.profile_settings.get("scale", 0.7))
         win_layout.addWidget(self.scale_spin)
-        
-        self.mobile_check = QCheckBox("Mobile Mode")
-        self.mobile_check.setChecked(self.profile_settings.get("is_mobile", False))
-        win_layout.addWidget(self.mobile_check)
         
         self.win_group.setLayout(win_layout)
         settings_tab_layout.addWidget(self.win_group)
@@ -361,7 +366,19 @@ class MainWindow(QMainWindow):
         except Exception as e:
             print(f"[ERROR] Failed to load profiles.json: {e}")
             pass
-        return {"names": {}, "count": 0, "proxies": {}, "cookies": {}}
+        return {
+            "names": {}, 
+            "count": 0, 
+            "proxies": {}, 
+            "cookies": {},
+            "proxy_services": {},
+            "proxy_service_type": "None",
+            "proxy_api_key": "",
+            "proxy_region": "random",
+            "proxy_province_id": -1,
+            "proxy_auto_rotate": False,
+            "proxy_rotate_interval": 30
+        }
 
     def save_data(self):
         try:
@@ -372,6 +389,7 @@ class MainWindow(QMainWindow):
                 "count": self.profile_count,
                 "proxies": self.profile_proxies,
                 "cookies": self.profile_cookies,
+                "proxy_services": self.profile_proxy_services,
                 "ui_lang": getattr(self, "ui_lang", "English"),
                 "name_lang": getattr(self, "name_lang", "English"),
                 "schedule_enabled": self.schedule_enable_check.isChecked(),
@@ -381,11 +399,17 @@ class MainWindow(QMainWindow):
                 "click_ads_data": self.click_ads_data,
                 "click_ads_settings": self.click_ads_settings,
                 "capsolver_api_key": self.capsolver_api_key_input.text(),
+                "proxy_service_type": self.proxy_service_type,
+                "proxy_api_key": self.proxy_api_key,
+                "proxy_region": self.proxy_region,
+                "proxy_province_id": self.proxy_province_id,
+                "proxy_auto_rotate": self.proxy_auto_rotate,
+                "proxy_rotate_interval": self.proxy_rotate_interval,
                 "settings": {
                     "width": self.width_spin.value(),
                     "height": self.height_spin.value(),
                     "scale": self.scale_spin.value(),
-                    "is_mobile": self.mobile_check.isChecked()
+                    "is_mobile": False  # Mobile mode is now set in Click Ads tab
                 }
             }
             with open("profiles.json", "w", encoding='utf-8') as f:
@@ -412,6 +436,201 @@ class MainWindow(QMainWindow):
         self.schedule_daily = self.schedule_daily_check.isChecked()
         self.update_schedule_status()
         self.log("Settings saved.")
+    
+    def open_proxy_config_dialog(self, profile_id: int):
+        """Open dialog to configure proxy service for a specific profile"""
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"Proxy Service Config - Profile {profile_id}")
+        dialog.setMinimumWidth(500)
+        
+        layout = QVBoxLayout(dialog)
+        
+        # Get current config for this profile
+        profile_id_str = str(profile_id)
+        current_config = self.profile_proxy_services.get(profile_id_str, {
+            "type": "None",
+            "api_key": "",
+            "region": "random",
+            "province_id": -1,
+            "location_id": 0,
+            "isp_id": 0,
+            "auto_rotate": False,
+            "rotate_interval": 30
+        })
+        
+        # Proxy Type
+        type_layout = QHBoxLayout()
+        type_layout.addWidget(QLabel("Proxy Type:"))
+        proxy_type_combo = QComboBox()
+        proxy_type_combo.addItems(["None", "KiotProxy", "WWProxy", "TMProxy"])
+        proxy_type_combo.setCurrentText(current_config.get("type", "None"))
+        type_layout.addWidget(proxy_type_combo)
+        layout.addLayout(type_layout)
+        
+        # API Key
+        api_key_layout = QHBoxLayout()
+        api_key_layout.addWidget(QLabel("API Key:"))
+        api_key_input = QLineEdit()
+        api_key_input.setPlaceholderText("Enter API key")
+        api_key_input.setEchoMode(QLineEdit.Password)
+        api_key_input.setText(current_config.get("api_key", ""))
+        api_key_layout.addWidget(api_key_input)
+        layout.addLayout(api_key_layout)
+        
+        # Region (KiotProxy)
+        region_layout = QHBoxLayout()
+        region_label = QLabel("Region (KiotProxy):")
+        region_combo = QComboBox()
+        region_combo.addItems(["random", "bac", "trung", "nam"])
+        region_combo.setCurrentText(current_config.get("region", "random"))
+        region_layout.addWidget(region_label)
+        region_layout.addWidget(region_combo)
+        layout.addLayout(region_layout)
+        
+        # Province ID (WWProxy)
+        province_layout = QHBoxLayout()
+        province_label = QLabel("Province ID (WWProxy, -1 = random):")
+        province_spin = QSpinBox()
+        province_spin.setRange(-1, 1000)
+        province_spin.setValue(current_config.get("province_id", -1))
+        province_layout.addWidget(province_label)
+        province_layout.addWidget(province_spin)
+        layout.addLayout(province_layout)
+        
+        # Location ID (TMProxy)
+        location_layout = QHBoxLayout()
+        location_label = QLabel("Location ID (TMProxy, 0 = random):")
+        location_spin = QSpinBox()
+        location_spin.setRange(0, 100)
+        location_spin.setValue(current_config.get("location_id", 0))
+        location_layout.addWidget(location_label)
+        location_layout.addWidget(location_spin)
+        layout.addLayout(location_layout)
+        
+        # ISP ID (TMProxy)
+        isp_layout = QHBoxLayout()
+        isp_label = QLabel("ISP ID (TMProxy, 0 = random):")
+        isp_spin = QSpinBox()
+        isp_spin.setRange(0, 10)
+        isp_spin.setValue(current_config.get("isp_id", 0))
+        isp_layout.addWidget(isp_label)
+        isp_layout.addWidget(isp_spin)
+        layout.addLayout(isp_layout)
+        
+        # Auto Rotate
+        auto_rotate_check = QCheckBox("Auto Rotate IP")
+        auto_rotate_check.setChecked(current_config.get("auto_rotate", False))
+        layout.addWidget(auto_rotate_check)
+        
+        # Rotate Interval
+        interval_layout = QHBoxLayout()
+        interval_layout.addWidget(QLabel("Rotate Interval (minutes):"))
+        interval_spin = QSpinBox()
+        interval_spin.setRange(1, 1440)
+        interval_spin.setValue(current_config.get("rotate_interval", 30))
+        interval_layout.addWidget(interval_spin)
+        layout.addLayout(interval_layout)
+        
+        # Update visibility based on proxy type
+        def update_visibility():
+            proxy_type = proxy_type_combo.currentText()
+            region_label.setVisible(proxy_type == "KiotProxy")
+            region_combo.setVisible(proxy_type == "KiotProxy")
+            province_label.setVisible(proxy_type == "WWProxy")
+            province_spin.setVisible(proxy_type == "WWProxy")
+            location_label.setVisible(proxy_type == "TMProxy")
+            location_spin.setVisible(proxy_type == "TMProxy")
+            isp_label.setVisible(proxy_type == "TMProxy")
+            isp_spin.setVisible(proxy_type == "TMProxy")
+        
+        proxy_type_combo.currentTextChanged.connect(update_visibility)
+        update_visibility()
+        
+        # Buttons
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        
+        if dialog.exec_() == QDialog.Accepted:
+            # Save config
+            config = {
+                "type": proxy_type_combo.currentText(),
+                "api_key": api_key_input.text(),
+                "auto_rotate": auto_rotate_check.isChecked(),
+                "rotate_interval": interval_spin.value()
+            }
+            
+            # Add type-specific config
+            if proxy_type_combo.currentText() == "KiotProxy":
+                config["region"] = region_combo.currentText()
+            elif proxy_type_combo.currentText() == "WWProxy":
+                config["province_id"] = province_spin.value()
+            elif proxy_type_combo.currentText() == "TMProxy":
+                config["location_id"] = location_spin.value()
+                config["isp_id"] = isp_spin.value()
+            
+            self.profile_proxy_services[profile_id_str] = config
+            self.save_data()
+            self.log(f"Proxy service config saved for Profile {profile_id}")
+    
+    def fetch_proxy_from_service(self, profile_id: str = None) -> str:
+        """Fetch proxy from configured service for a specific profile or global"""
+        try:
+            # Get proxy service config for this profile or use global
+            if profile_id and profile_id in self.profile_proxy_services:
+                config = self.profile_proxy_services[profile_id]
+                proxy_type = config.get("type", "None")
+                api_key = config.get("api_key", "")
+                region = config.get("region", "random")
+                province_id = config.get("province_id", -1)
+                location_id = config.get("location_id", 0)
+                isp_id = config.get("isp_id", 0)
+            else:
+                # Use global settings
+                proxy_type = self.proxy_service_type
+                api_key = self.proxy_api_key
+                region = self.proxy_region
+                province_id = self.proxy_province_id
+                location_id = getattr(self, 'proxy_location_id', 0)
+                isp_id = getattr(self, 'proxy_isp_id', 0)
+            
+            if proxy_type == "None" or not api_key:
+                return ""
+            
+            from core.proxy_manager import KiotProxyManager, WWProxyManager, TMProxyManager
+            
+            if proxy_type == "KiotProxy":
+                manager = KiotProxyManager(api_key, region)
+                proxy_data = manager.get_new_proxy()
+                if proxy_data:
+                    return manager.format_proxy_string(proxy_data, "http")
+            
+            elif proxy_type == "WWProxy":
+                manager = WWProxyManager(api_key, province_id)
+                proxy_data = manager.get_new_proxy()
+                if proxy_data:
+                    return manager.format_proxy_string(proxy_data)
+            
+            elif proxy_type == "TMProxy":
+                # Get location_id and isp_id from config
+                if profile_id and profile_id in self.profile_proxy_services:
+                    config = self.profile_proxy_services[profile_id]
+                    location_id = config.get("location_id", 0)
+                    isp_id = config.get("isp_id", 0)
+                else:
+                    location_id = getattr(self, 'proxy_location_id', 0)
+                    isp_id = getattr(self, 'proxy_isp_id', 0)
+                
+                manager = TMProxyManager(api_key, location_id, isp_id)
+                proxy_data = manager.get_new_proxy()
+                if proxy_data:
+                    return manager.format_proxy_string(proxy_data, "https")
+            
+            return ""
+        except Exception as e:
+            self.log(f"Error fetching proxy from service: {e}")
+            return ""
 
     def on_schedule_enabled_changed(self):
         self.schedule_enabled = self.schedule_enable_check.isChecked()
@@ -546,6 +765,12 @@ class MainWindow(QMainWindow):
         btn.clicked.connect(lambda checked, pid=int(profile_id): self.toggle_single_worker(pid))
         controls_layout.addWidget(btn)
         
+        # Proxy Config Button
+        proxy_config_btn = QPushButton("Proxy Config")
+        proxy_config_btn.setStyleSheet("background-color: #FF9800; color: white; font-weight: bold; padding: 5px;")
+        proxy_config_btn.clicked.connect(lambda checked, pid=int(profile_id): self.open_proxy_config_dialog(pid))
+        controls_layout.addWidget(proxy_config_btn)
+        
         # Delete Button
         delete_btn = QPushButton("Delete")
         delete_btn.setStyleSheet("background-color: #f44336; color: white; font-weight: bold; padding: 5px;")
@@ -632,15 +857,19 @@ class MainWindow(QMainWindow):
             del self.profile_proxies[profile_id_str]
         if profile_id_str in self.profile_cookies:
             del self.profile_cookies[profile_id_str]
+        if profile_id_str in self.profile_proxy_services:
+            del self.profile_proxy_services[profile_id_str]
         
         # Rebuild profile data with sequential IDs
         old_names = self.profile_names.copy()
         old_proxies = self.profile_proxies.copy()
         old_cookies = self.profile_cookies.copy()
+        old_proxy_services = self.profile_proxy_services.copy()
         
         self.profile_names = {}
         self.profile_proxies = {}
         self.profile_cookies = {}
+        self.profile_proxy_services = {}
         
         new_id = 1
         for old_id in sorted([int(k) for k in old_names.keys() if k != profile_id_str]):
@@ -649,6 +878,8 @@ class MainWindow(QMainWindow):
                 self.profile_proxies[str(new_id)] = old_proxies[str(old_id)]
             if str(old_id) in old_cookies:
                 self.profile_cookies[str(new_id)] = old_cookies[str(old_id)]
+            if str(old_id) in old_proxy_services:
+                self.profile_proxy_services[str(new_id)] = old_proxy_services[str(old_id)]
             new_id += 1
         
         # Update profile count
@@ -880,13 +1111,46 @@ class MainWindow(QMainWindow):
 
         # api_key = self.api_key_input.text() # Not used
         proxy = self.profile_proxies.get(pid_str, "").strip()
+        
+        # Auto fetch proxy from service if enabled and no proxy set
+        # Check profile-specific config first, then global
+        profile_proxy_config = self.profile_proxy_services.get(pid_str, {})
+        proxy_service_type = profile_proxy_config.get("type", self.proxy_service_type)
+        
+        # Only fetch proxy if service is configured and no proxy is set
+        if proxy_service_type != "None" and not proxy:
+            try:
+                proxy = self.fetch_proxy_from_service(pid_str)
+                if proxy:
+                    # Update proxy in table and save
+                    self.profile_proxies[pid_str] = proxy
+                    self.save_data()
+                    # Update table display
+                    try:
+                        row_idx = int(pid_str) - 1
+                        if row_idx >= 0:
+                            proxy_item = self.table.item(row_idx, 3)
+                            if proxy_item:
+                                proxy_item.setText(proxy)
+                    except:
+                        pass
+                    self.log(f"[Profile {pid_str}] Auto-fetched proxy: {proxy[:50]}...")
+                else:
+                    self.log(f"[Profile {pid_str}] Failed to fetch proxy from service. Running without proxy.")
+            except Exception as e:
+                self.log(f"[Profile {pid_str}] Error fetching proxy: {e}. Running without proxy.")
+        elif not proxy:
+            # Profile has no proxy and no proxy service configured - that's OK, just log it
+            pass  # Silent - no need to log if no proxy is configured
+        
         cookie = self.profile_cookies.get(pid_str, "").strip()
         
         # Get Window Settings
         width = self.width_spin.value()
         height = self.height_spin.value()
         scale = self.scale_spin.value()
-        is_mobile = self.mobile_check.isChecked()
+        # Mobile mode is determined by device_type in Click Ads tab
+        is_mobile = (device_type == "Mobile")
         
         # Start Click Ads Worker
         data_list = self.click_ads_input.toPlainText()
@@ -895,6 +1159,92 @@ class MainWindow(QMainWindow):
         
         # Get profile name
         profile_name = self.profile_names.get(pid_str, f"Profile {pid_str}")
+        
+        # Get proxy service config for this profile (profile-specific or global)
+        profile_proxy_config = self.profile_proxy_services.get(pid_str, {})
+        if profile_proxy_config.get("type") != "None":
+            # Use profile-specific config
+            proxy_service_config = {
+                "type": profile_proxy_config.get("type", "None"),
+                "api_key": profile_proxy_config.get("api_key", ""),
+                "region": profile_proxy_config.get("region", "random"),
+                "province_id": profile_proxy_config.get("province_id", -1),
+                "location_id": profile_proxy_config.get("location_id", 0),
+                "isp_id": profile_proxy_config.get("isp_id", 0),
+                "auto_rotate": profile_proxy_config.get("auto_rotate", False),
+                "rotate_interval": profile_proxy_config.get("rotate_interval", 30)
+            }
+        else:
+            # Use global config
+            proxy_service_config = {
+                "type": self.proxy_service_type,
+                "api_key": self.proxy_api_key,
+                "region": self.proxy_region,
+                "province_id": self.proxy_province_id,
+                "location_id": getattr(self, 'proxy_location_id', 0),
+                "isp_id": getattr(self, 'proxy_isp_id', 0),
+                "auto_rotate": self.proxy_auto_rotate,
+                "rotate_interval": self.proxy_rotate_interval
+            }
+        
+        # Test proxy connection before starting
+        if proxy and proxy.strip():
+            from core.browser_manager import BrowserManager
+            temp_bm = BrowserManager()
+            if not temp_bm.test_proxy_connection(proxy):
+                self.log(f"[Profile {pid_str}] ⚠️ Proxy connection failed: {proxy[:50]}...")
+                # Try to get new proxy from service
+                if proxy_service_config.get("type") != "None":
+                    try:
+                        new_proxy = self.fetch_proxy_from_service(pid_str)
+                        if new_proxy:
+                            proxy = new_proxy
+                            self.profile_proxies[pid_str] = proxy
+                            self.save_data()
+                            # Update table display
+                            try:
+                                row_idx = int(pid_str) - 1
+                                if row_idx >= 0:
+                                    proxy_item = self.table.item(row_idx, 3)
+                                    if proxy_item:
+                                        proxy_item.setText(proxy)
+                            except:
+                                pass
+                            self.log(f"[Profile {pid_str}] ✅ Got new proxy: {proxy[:50]}...")
+                        else:
+                            self.log(f"[Profile {pid_str}] ⚠️ Failed to get new proxy. Removing old proxy.")
+                            proxy = ""
+                            self.profile_proxies[pid_str] = ""
+                            self.save_data()
+                            # Update table display
+                            try:
+                                row_idx = int(pid_str) - 1
+                                if row_idx >= 0:
+                                    proxy_item = self.table.item(row_idx, 3)
+                                    if proxy_item:
+                                        proxy_item.setText("")
+                            except:
+                                pass
+                    except Exception as e:
+                        self.log(f"[Profile {pid_str}] Error getting new proxy: {e}. Removing old proxy.")
+                        proxy = ""
+                        self.profile_proxies[pid_str] = ""
+                        self.save_data()
+                else:
+                    # No proxy service config, remove invalid proxy
+                    self.log(f"[Profile {pid_str}] ⚠️ No proxy service config. Removing invalid proxy.")
+                    proxy = ""
+                    self.profile_proxies[pid_str] = ""
+                    self.save_data()
+                    # Update table display
+                    try:
+                        row_idx = int(pid_str) - 1
+                        if row_idx >= 0:
+                            proxy_item = self.table.item(row_idx, 3)
+                            if proxy_item:
+                                proxy_item.setText("")
+                    except:
+                        pass
         
         worker = ClickAdsWorker(
             profile_id=pid_str,
@@ -905,7 +1255,8 @@ class MainWindow(QMainWindow):
             cookie=cookie,
             window_args={'width': width, 'height': height, 'scale': scale, 'total': self.profile_count, 'is_mobile': is_mobile},
             profile_name=profile_name,
-            capsolver_api_key=self.capsolver_api_key
+            capsolver_api_key=self.capsolver_api_key,
+            proxy_service_config=proxy_service_config
         )
 
 
@@ -1060,6 +1411,7 @@ class MainWindow(QMainWindow):
                 # Tabs
                 "dashboard": "Dashboard",
                 "settings": "Settings",
+                "history_tab": "History",
                 # Table Headers
                 "col_name": "Profile Name",
                 "col_status": "Status",
@@ -1072,7 +1424,6 @@ class MainWindow(QMainWindow):
                 "width_label": "Width:",
                 "height_label": "Height:",
                 "scale_label": "Scale:",
-                "mobile_check": "Mobile Mode",
                 # Settings - Language
                 "lang_group": "Language Settings",
                 "ui_lang_label": "Interface Language:",
@@ -1099,6 +1450,7 @@ class MainWindow(QMainWindow):
                 # Tabs
                 "dashboard": "Bảng Điều Khiển",
                 "settings": "Cài Đặt",
+                "history_tab": "Lịch Sử",
                 # Table Headers
                 "col_name": "Tên Profile",
                 "col_status": "Trạng Thái",
@@ -1111,7 +1463,6 @@ class MainWindow(QMainWindow):
                 "width_label": "Rộng:",
                 "height_label": "Cao:",
                 "scale_label": "Tỷ Lệ:",
-                "mobile_check": "Chế Độ Di Động",
                 # Settings - Language
                 "lang_group": "Cài Đặt Ngôn Ngữ",
                 "ui_lang_label": "Ngôn ngữ giao diện:",
@@ -1142,7 +1493,8 @@ class MainWindow(QMainWindow):
         self.tabs.setTabText(0, t["dashboard"])
         self.tabs.setTabText(1, "Click Ads") # Keep static name for now
         self.tabs.setTabText(2, t["settings"])
-        self.tabs.setTabText(3, t["help_tab"])
+        self.tabs.setTabText(3, t["history_tab"])
+        self.tabs.setTabText(4, t["help_tab"])
         
         # Table Headers
         self.table.setHorizontalHeaderLabels([
@@ -1155,7 +1507,6 @@ class MainWindow(QMainWindow):
         self.width_label.setText(t["width_label"])
         self.height_label.setText(t["height_label"])
         self.scale_label.setText(t["scale_label"])
-        self.mobile_check.setText(t["mobile_check"])
         
         self.lang_group.setTitle(t["lang_group"])
         self.ui_lang_label.setText(t["ui_lang_label"])
@@ -1178,37 +1529,44 @@ class MainWindow(QMainWindow):
         
         help_content = {
             "English": """
-<h2>📖 User Guide</h2>
+<h2>📖 User Guide - Click Ads Tool</h2>
 
 <h3>1. Dashboard Tab</h3>
 <p><b>Profile Management:</b></p>
 <ul>
     <li><b>Add Profile:</b> Click "+ Add Profile" button to create a new profile</li>
-    <li><b>Edit Profile:</b> Click on Profile Name, Proxy, or Cookie fields to edit</li>
+    <li><b>Edit Profile:</b> Click on Profile Name, Proxy, or Cookie fields to edit directly in the table</li>
     <li><b>Delete Profile:</b> Click "Delete" button in the Controls column</li>
     <li><b>Start/Stop:</b> Use "Start" or "Stop" button for individual profiles, or "Start All"/"Stop All" for all profiles</li>
+    <li><b>Proxy Config:</b> Click "Proxy Config" button to configure proxy service (KiotProxy/WWProxy/TMProxy) for each profile</li>
 </ul>
 
 <p><b>Profile Configuration:</b></p>
 <ul>
     <li><b>Profile Name:</b> Edit directly in the table</li>
-    <li><b>Proxy:</b> Format: IP:Port (e.g., 192.168.1.1:8080)</li>
-    <li><b>Cookie:</b> Paste Netscape or JSON format cookie</li>
+    <li><b>Proxy:</b> Format: IP:Port (e.g., 117.7.145.57:21035). Can be set manually or auto-fetched from proxy service</li>
+    <li><b>Cookie:</b> Paste Netscape or JSON format cookie (optional)</li>
+    <li><b>Proxy Service:</b> Each profile can have its own proxy service config (API key, region, auto-rotate settings)</li>
 </ul>
 
-<h3>2. Groups List Tab</h3>
+<h3>2. Click Ads Tab</h3>
+<p><b>Input Format:</b></p>
 <ul>
-    <li>Paste Facebook group URLs (one per line)</li>
-    <li>Example: https://www.facebook.com/groups/example1</li>
-    <li>Click "Save Groups" to save your list</li>
+    <li>Enter keywords and domains in format: <code>keyword|https://domain.com</code></li>
+    <li>One entry per line</li>
+    <li>Example: <code>diệt mối đà nẵng|https://dietcontrungsaonam.com</code></li>
 </ul>
 
-<h3>3. Comments Tab</h3>
-<p><b>Filtering Keywords:</b> Enter keywords that posts MUST contain to be processed.</p>
-<p><b>Fallback Comments:</b> Used when AI decides not to reply or fails.</p>
-<p><b>AI Prompts:</b> Customize how AI analyzes and replies. Use {post_text} in Analysis and {reason}, {context_text} in Reply.</p>
+<p><b>Settings:</b></p>
+<ul>
+    <li><b>Device Type:</b> Choose PC or Mobile mode</li>
+    <li><b>Scroll Duration:</b> Time (in seconds) to browse the website after clicking ad (5-300 seconds)</li>
+</ul>
 
-<h3>4. Settings Tab</h3>
+<h3>3. Settings Tab</h3>
+<p><b>Browser Window:</b></p>
+<ul>
+    <li><b>Width/Height:</b> Adjust browser window size</li>
     <li><b>Scale:</b> Adjust display scale (0.1 - 3.0)</li>
     <li><b>Mobile Mode:</b> Enable mobile view</li>
 </ul>
@@ -1220,82 +1578,149 @@ class MainWindow(QMainWindow):
     <li>Enable "Repeat Daily" for daily automation</li>
 </ul>
 
+<p><b>CapSolver API:</b></p>
+<ul>
+    <li>Enter your CapSolver API key to bypass Google reCAPTCHA</li>
+    <li>Get API key from <a href="https://capsolver.com">capsolver.com</a></li>
+</ul>
+
 <p><b>Language Settings:</b></p>
 <ul>
     <li>Choose interface language (English/Vietnamese)</li>
     <li>Choose profile name generation language</li>
 </ul>
 
+<h3>4. History Tab</h3>
+<p>View click history for all profiles:</p>
+<ul>
+    <li>See which domains were clicked by each profile</li>
+    <li>View click count and last click time</li>
+    <li>Clear history if needed</li>
+</ul>
+
 <h3>5. How It Works</h3>
 <ol>
-    <li>Configure your profiles with cookies and proxies (optional)</li>
-    <li>Add Facebook group URLs</li>
-    <li>Set up filtering keywords and fallback comments</li>
-    <li>Enter your Gemini API key</li>
-    <li>Click "Start All" or start individual profiles</li>
-    <li>The bot will automatically:
+    <li><b>Configure Profiles:</b>
         <ul>
-            <li>Join groups if needed</li>
-            <li>Scroll through posts</li>
-            <li>Analyze posts using AI</li>
-            <li>Comment on relevant posts</li>
+            <li>Add profiles with names</li>
+            <li>Set proxy manually or configure proxy service (KiotProxy/WWProxy/TMProxy) for auto-fetch</li>
+            <li>Add cookies if needed (optional)</li>
+        </ul>
+    </li>
+    <li><b>Setup Click Ads:</b>
+        <ul>
+            <li>Enter keywords and target domains in "Click Ads" tab</li>
+            <li>Configure device type (PC/Mobile) and scroll duration</li>
+        </ul>
+    </li>
+    <li><b>Configure Settings:</b>
+        <ul>
+            <li>Set browser window size and scale</li>
+            <li>Configure CapSolver API key for CAPTCHA bypass</li>
+            <li>Set up schedule if needed</li>
+        </ul>
+    </li>
+    <li><b>Start Profiles:</b>
+        <ul>
+            <li>Click "Start" on individual profiles or "Start All"</li>
+            <li>Bot will automatically:
+                <ul>
+                    <li>Open Chrome browser with configured proxy</li>
+                    <li>Search Google for keywords</li>
+                    <li>Find and click ads matching target domains</li>
+                    <li>Browse the website (scroll and random clicks)</li>
+                    <li>Handle CAPTCHA if detected (with CapSolver)</li>
+                </ul>
+            </li>
         </ul>
     </li>
 </ol>
 
+<h3>6. Proxy Service Configuration</h3>
+<p><b>Per-Profile Proxy Service:</b></p>
+<ul>
+    <li>Click "Proxy Config" button on each profile</li>
+    <li>Choose proxy service type: KiotProxy, WWProxy, or TMProxy</li>
+    <li>Enter API key for that profile</li>
+    <li>Configure region (KiotProxy), province ID (WWProxy), or location/ISP ID (TMProxy)</li>
+    <li>Enable auto-rotate IP with interval (minutes)</li>
+    <li>Each profile can have different API key and settings</li>
+</ul>
+
+<p><b>Auto Proxy Management:</b></p>
+<ul>
+    <li>If proxy fails or expires, system will automatically fetch new proxy from service</li>
+    <li>If no proxy service configured, invalid proxy will be removed and profile runs without proxy</li>
+    <li>Auto-rotate IP feature changes proxy at configured intervals</li>
+</ul>
+
 <h3>⚠️ Important Notes</h3>
 <ul>
-    <li>Always use valid cookies for Facebook accounts</li>
+    <li>Proxy is optional - profiles can run without proxy</li>
+    <li>Use valid proxy service API keys for auto-fetch feature</li>
     <li>Don't run too many profiles simultaneously to avoid detection</li>
-    <li>Use proxies to avoid IP bans</li>
     <li>Monitor the log area for status updates</li>
     <li>Stop profiles before closing the application</li>
+    <li>Check History tab to see click statistics</li>
 </ul>
 
 <p><b>Created by: @huyit32</b></p>
             """,
             "Vietnamese": """
-<h2>📖 Hướng Dẫn Sử Dụng</h2>
+<h2>📖 Hướng Dẫn Sử Dụng - Click Ads Tool</h2>
 
 <h3>1. Tab Bảng Điều Khiển</h3>
 <p><b>Quản Lý Profile:</b></p>
 <ul>
     <li><b>Thêm Profile:</b> Nhấn nút "+ Thêm Profile" để tạo profile mới</li>
-    <li><b>Sửa Profile:</b> Nhấn vào các ô Tên Profile, Proxy, hoặc Cookie để chỉnh sửa</li>
+    <li><b>Sửa Profile:</b> Nhấn vào các ô Tên Profile, Proxy, hoặc Cookie để chỉnh sửa trực tiếp</li>
     <li><b>Xóa Profile:</b> Nhấn nút "Xóa" trong cột Điều Khiển</li>
     <li><b>Chạy/Dừng:</b> Dùng nút "Start"/"Stop" cho từng profile, hoặc "Chạy Tất Cả"/"Dừng Tất Cả" cho tất cả</li>
+    <li><b>Cấu Hình Proxy:</b> Nhấn nút "Proxy Config" để cấu hình dịch vụ proxy (KiotProxy/WWProxy/TMProxy) cho từng profile</li>
 </ul>
 
 <p><b>Cấu Hình Profile:</b></p>
 <ul>
     <li><b>Tên Profile:</b> Sửa trực tiếp trong bảng</li>
-    <li><b>Proxy:</b> Định dạng: IP:Port (ví dụ: 192.168.1.1:8080)</li>
-    <li><b>Cookie:</b> Dán cookie định dạng Netscape hoặc JSON</li>
+    <li><b>Proxy:</b> Định dạng: IP:Port (ví dụ: 117.7.145.57:21035). Có thể nhập thủ công hoặc tự động lấy từ dịch vụ proxy</li>
+    <li><b>Cookie:</b> Dán cookie định dạng Netscape hoặc JSON (tùy chọn)</li>
+    <li><b>Dịch Vụ Proxy:</b> Mỗi profile có thể có cấu hình proxy service riêng (API key, vùng, tự động đổi IP)</li>
 </ul>
 
-<h3>2. Tab Danh Sách Nhóm</h3>
+<h3>2. Tab Click Ads</h3>
+<p><b>Định Dạng Nhập:</b></p>
 <ul>
-    <li>Dán link các nhóm Facebook (mỗi dòng một link)</li>
-    <li>Ví dụ: https://www.facebook.com/groups/example1</li>
-    <li>Nhấn "Lưu Nhóm" để lưu danh sách</li>
+    <li>Nhập từ khóa và domain theo format: <code>từ khóa|https://domain.com</code></li>
+    <li>Mỗi dòng một entry</li>
+    <li>Ví dụ: <code>diệt mối đà nẵng|https://dietcontrungsaonam.com</code></li>
 </ul>
 
-<h3>3. Tab Bình Luận</h3>
-<p><b>Từ Khóa Lọc:</b> Nhập các từ khóa mà bài viết PHẢI chứa để bot tương tác.</p>
-<p><b>Bình Luận Dự Phòng:</b> Dùng khi AI không trả lời hoặc lỗi.</p>
-<p><b>Prompt AI:</b> Tùy chỉnh cách AI phân tích và trả lời. Dùng {post_text} trong Phân tích và {reason}, {context_text} trong Trả lời.</p>
+<p><b>Cài Đặt:</b></p>
+<ul>
+    <li><b>Loại Thiết Bị:</b> Chọn chế độ PC hoặc Mobile</li>
+    <li><b>Thời Gian Lướt:</b> Thời gian (giây) để duyệt website sau khi click quảng cáo (5-300 giây)</li>
+</ul>
 
-<h3>4. Tab Cài Đặt</h3>
-<p><b>Gemini API:</b> Cần thiết để chạy logic AI.</p>
-<p><b>Hành Vi:</b> 
-    <ul>
-        <li><b>Giới Hạn Ngày:</b> Số bình luận tối đa mỗi profile được chạy mỗi phiên.</li>
-        <li><b>Số Bình Luận/Bài:</b> Số lượt trả lời cho mỗi bài viết.</li>
-        <li><b>Thời Gian Chờ:</b> Thời gian chờ ngẫu nhiên giữa các lần bình luận để tránh bị quét.</li>
-    </ul>
-</p>
-<p><b>Cửa Sổ Trình Duyệt:</b> Chỉnh kích thước, tỷ lệ hoặc bật Chế Độ Di Động.</p>
-<p><b>Hẹn Giờ:</b> Tự động chạy tất cả profile vào giờ đã định.</p>
+<h3>3. Tab Cài Đặt</h3>
+<p><b>Cửa Sổ Trình Duyệt:</b></p>
+<ul>
+    <li><b>Rộng/Cao:</b> Điều chỉnh kích thước cửa sổ trình duyệt</li>
+    <li><b>Tỷ Lệ:</b> Điều chỉnh tỷ lệ hiển thị (0.1 - 3.0)</li>
+    <li><b>Chế Độ Di Động:</b> Bật chế độ xem mobile</li>
+</ul>
+
+<p><b>Hẹn Giờ:</b></p>
+<ul>
+    <li>Bật hẹn giờ để tự động chạy profiles vào thời gian cụ thể</li>
+    <li>Đặt giờ bắt đầu (định dạng HH:mm)</li>
+    <li>Bật "Lặp Lại Hàng Ngày" để tự động hóa hàng ngày</li>
+</ul>
+
+<p><b>CapSolver API:</b></p>
+<ul>
+    <li>Nhập API key CapSolver để vượt Google reCAPTCHA</li>
+    <li>Lấy API key từ <a href="https://capsolver.com">capsolver.com</a></li>
+</ul>
 
 <p><b>Cài Đặt Ngôn Ngữ:</b></p>
 <ul>
@@ -1303,30 +1728,78 @@ class MainWindow(QMainWindow):
     <li>Chọn ngôn ngữ tạo tên profile</li>
 </ul>
 
+<h3>4. Tab Lịch Sử</h3>
+<p>Xem lịch sử click của tất cả profiles:</p>
+<ul>
+    <li>Xem domain nào đã được click bởi profile nào</li>
+    <li>Xem số lần click và thời gian click cuối cùng</li>
+    <li>Xóa lịch sử nếu cần</li>
+</ul>
+
 <h3>5. Cách Hoạt Động</h3>
 <ol>
-    <li>Cấu hình profiles với cookie và proxy (tùy chọn)</li>
-    <li>Thêm link các nhóm Facebook</li>
-    <li>Thiết lập từ khóa lọc và bình luận dự phòng</li>
-    <li>Nhập khóa API Gemini</li>
-    <li>Nhấn "Chạy Tất Cả" hoặc chạy từng profile</li>
-    <li>Bot sẽ tự động:
+    <li><b>Cấu Hình Profiles:</b>
         <ul>
-            <li>Tham gia nhóm nếu cần</li>
-            <li>Cuộn qua các bài viết</li>
-            <li>Phân tích bài viết bằng AI</li>
-            <li>Bình luận vào các bài viết liên quan</li>
+            <li>Thêm profiles với tên</li>
+            <li>Đặt proxy thủ công hoặc cấu hình proxy service (KiotProxy/WWProxy/TMProxy) để tự động lấy</li>
+            <li>Thêm cookies nếu cần (tùy chọn)</li>
+        </ul>
+    </li>
+    <li><b>Thiết Lập Click Ads:</b>
+        <ul>
+            <li>Nhập từ khóa và domain đích trong tab "Click Ads"</li>
+            <li>Cấu hình loại thiết bị (PC/Mobile) và thời gian lướt</li>
+        </ul>
+    </li>
+    <li><b>Cấu Hình Settings:</b>
+        <ul>
+            <li>Đặt kích thước và tỷ lệ cửa sổ trình duyệt</li>
+            <li>Cấu hình CapSolver API key để vượt CAPTCHA</li>
+            <li>Thiết lập hẹn giờ nếu cần</li>
+        </ul>
+    </li>
+    <li><b>Chạy Profiles:</b>
+        <ul>
+            <li>Nhấn "Start" trên từng profile hoặc "Chạy Tất Cả"</li>
+            <li>Bot sẽ tự động:
+                <ul>
+                    <li>Mở Chrome với proxy đã cấu hình</li>
+                    <li>Tìm kiếm Google với từ khóa</li>
+                    <li>Tìm và click quảng cáo khớp với domain đích</li>
+                    <li>Duyệt website (scroll và click ngẫu nhiên)</li>
+                    <li>Xử lý CAPTCHA nếu phát hiện (với CapSolver)</li>
+                </ul>
+            </li>
         </ul>
     </li>
 </ol>
 
+<h3>6. Cấu Hình Dịch Vụ Proxy</h3>
+<p><b>Proxy Service Theo Profile:</b></p>
+<ul>
+    <li>Nhấn nút "Proxy Config" trên mỗi profile</li>
+    <li>Chọn loại proxy service: KiotProxy, WWProxy, hoặc TMProxy</li>
+    <li>Nhập API key cho profile đó</li>
+    <li>Cấu hình vùng (KiotProxy), ID tỉnh (WWProxy), hoặc location/ISP ID (TMProxy)</li>
+    <li>Bật tự động đổi IP với khoảng thời gian (phút)</li>
+    <li>Mỗi profile có thể có API key và cài đặt khác nhau</li>
+</ul>
+
+<p><b>Quản Lý Proxy Tự Động:</b></p>
+<ul>
+    <li>Nếu proxy lỗi hoặc hết hạn, hệ thống sẽ tự động lấy proxy mới từ dịch vụ</li>
+    <li>Nếu không có cấu hình proxy service, proxy không hợp lệ sẽ bị xóa và profile chạy không proxy</li>
+    <li>Tính năng tự động đổi IP sẽ đổi proxy theo khoảng thời gian đã cấu hình</li>
+</ul>
+
 <h3>⚠️ Lưu Ý Quan Trọng</h3>
 <ul>
-    <li>Luôn sử dụng cookie hợp lệ cho tài khoản Facebook</li>
+    <li>Proxy là tùy chọn - profiles có thể chạy không cần proxy</li>
+    <li>Sử dụng API key hợp lệ của dịch vụ proxy để dùng tính năng tự động lấy proxy</li>
     <li>Không chạy quá nhiều profiles cùng lúc để tránh bị phát hiện</li>
-    <li>Sử dụng proxy để tránh bị chặn IP</li>
     <li>Theo dõi vùng log để cập nhật trạng thái</li>
     <li>Dừng profiles trước khi đóng ứng dụng</li>
+    <li>Kiểm tra tab Lịch Sử để xem thống kê click</li>
 </ul>
 
 <p><b>Được tạo bởi: @huyit32</b></p>

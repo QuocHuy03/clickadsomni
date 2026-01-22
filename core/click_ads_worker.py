@@ -1,4 +1,4 @@
-from PyQt5.QtCore import QThread, pyqtSignal
+from PyQt5.QtCore import QThread, pyqtSignal, QTimer
 # Playwright exceptions
 from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeoutError
 from .browser_manager import BrowserManager
@@ -13,7 +13,7 @@ class ClickAdsWorker(QThread):
     action_signal = pyqtSignal(str)
     click_tracked = pyqtSignal(str, str)  # Signal: (profile_id, domain)
 
-    def __init__(self, profile_id, data_list, device_type="PC", scroll_duration=10, proxy=None, cookie=None, window_args=None, profile_name=None, capsolver_api_key=""):
+    def __init__(self, profile_id, data_list, device_type="PC", scroll_duration=10, proxy=None, cookie=None, window_args=None, profile_name=None, capsolver_api_key="", proxy_service_config=None):
         super().__init__()
         self.profile_id = profile_id
         self.data_list = data_list # List of "keyword|domain"
@@ -25,7 +25,11 @@ class ClickAdsWorker(QThread):
         self.profile_name = profile_name  # Custom profile name
         self.capsolver_api_key = capsolver_api_key  # CapSolver API key
         
-        # Debug log
+        # Proxy service config
+        self.proxy_service_config = proxy_service_config
+        self.proxy_manager = None
+        self.rotate_timer = None
+        
         # Debug log
         print(f"[DEBUG WORKER INIT] Key passed to worker: repr={repr(self.capsolver_api_key)}, type={type(self.capsolver_api_key)}")
         
@@ -37,11 +41,85 @@ class ClickAdsWorker(QThread):
         self.is_running = True
         self.browser_manager = BrowserManager()
         
+        # Initialize proxy manager if service is configured
+        if proxy_service_config and proxy_service_config.get("type") != "None":
+            self._init_proxy_manager()
+        
     def log(self, msg):
         self.log_signal.emit(f"[{self.profile_id}] {msg}")
 
     def update_action(self, action):
         self.action_signal.emit(action)
+    
+    def is_page_valid(self, page):
+        """Check if page is still valid and not closed"""
+        try:
+            if page is None:
+                return False
+            # Try to access page properties to check if it's still valid
+            _ = page.url
+            return True
+        except:
+            return False
+    
+    def _init_proxy_manager(self):
+        """Initialize proxy manager based on service type"""
+        try:
+            from core.proxy_manager import KiotProxyManager, WWProxyManager, TMProxyManager
+            
+            proxy_type = self.proxy_service_config.get("type")
+            api_key = self.proxy_service_config.get("api_key", "")
+            
+            if proxy_type == "KiotProxy" and api_key:
+                region = self.proxy_service_config.get("region", "random")
+                self.proxy_manager = KiotProxyManager(api_key, region)
+            
+            elif proxy_type == "WWProxy" and api_key:
+                province_id = self.proxy_service_config.get("province_id", -1)
+                self.proxy_manager = WWProxyManager(api_key, province_id)
+            
+            elif proxy_type == "TMProxy" and api_key:
+                location_id = self.proxy_service_config.get("location_id", 0)
+                isp_id = self.proxy_service_config.get("isp_id", 0)
+                self.proxy_manager = TMProxyManager(api_key, location_id, isp_id)
+            
+            # Setup auto rotate timer if enabled
+            if self.proxy_manager and self.proxy_service_config.get("auto_rotate", False):
+                interval_minutes = self.proxy_service_config.get("rotate_interval", 30)
+                self.rotate_timer = QTimer()
+                self.rotate_timer.timeout.connect(self._rotate_proxy)
+                self.rotate_timer.start(interval_minutes * 60 * 1000)  # Convert to milliseconds
+                self.log(f"Auto rotate IP enabled: every {interval_minutes} minutes")
+        except Exception as e:
+            self.log(f"Error initializing proxy manager: {e}")
+    
+    def _rotate_proxy(self):
+        """Rotate to new proxy"""
+        if not self.proxy_manager or not self.is_running:
+            return
+        
+        try:
+            self.log("🔄 Rotating to new IP...")
+            proxy_data = self.proxy_manager.get_new_proxy()
+            
+            if proxy_data:
+                from core.proxy_manager import KiotProxyManager, TMProxyManager
+                if isinstance(self.proxy_manager, KiotProxyManager):
+                    new_proxy = self.proxy_manager.format_proxy_string(proxy_data, "http")
+                elif isinstance(self.proxy_manager, TMProxyManager):
+                    new_proxy = self.proxy_manager.format_proxy_string(proxy_data, "https")
+                else:
+                    new_proxy = self.proxy_manager.format_proxy_string(proxy_data)
+                
+                if new_proxy:
+                    self.proxy = new_proxy
+                    self.log(f"✅ New IP: {new_proxy}")
+                    # Note: Browser sẽ cần restart để áp dụng proxy mới
+                    # Có thể thêm logic restart browser ở đây nếu cần
+            else:
+                self.log("❌ Failed to get new proxy")
+        except Exception as e:
+            self.log(f"Error rotating proxy: {e}")
         
     def interruptible_sleep(self, seconds):
         start = time.time()
@@ -58,12 +136,35 @@ class ClickAdsWorker(QThread):
                 if not self.window_args: self.window_args = {}
                 self.window_args['is_mobile'] = True
             
+            # Callback to handle proxy failure
+            def on_proxy_failed(profile_id, old_proxy):
+                """Callback when proxy fails - try to get new proxy from service"""
+                if self.proxy_manager:
+                    try:
+                        self.log(f"🔄 Proxy failed, trying to get new proxy from service...")
+                        proxy_data = self.proxy_manager.get_new_proxy()
+                        if proxy_data:
+                            from core.proxy_manager import KiotProxyManager
+                            if isinstance(self.proxy_manager, KiotProxyManager):
+                                new_proxy = self.proxy_manager.format_proxy_string(proxy_data, "http")
+                            else:
+                                new_proxy = self.proxy_manager.format_proxy_string(proxy_data)
+                            if new_proxy:
+                                self.proxy = new_proxy
+                                self.log(f"✅ Got new proxy: {new_proxy[:50]}...")
+                                return new_proxy
+                    except Exception as e:
+                        self.log(f"Error getting new proxy: {e}")
+                return None
+            
             success, msg = self.browser_manager.start_browser(
                 self.profile_id, 
                 proxy=self.proxy, 
                 cookie=self.cookie, 
                 window_args=self.window_args,
-                profile_name=self.profile_name
+                profile_name=self.profile_name,
+                proxy_service_config=self.proxy_service_config,
+                on_proxy_failed=on_proxy_failed
             )
             
             if not success:
@@ -108,6 +209,11 @@ class ClickAdsWorker(QThread):
                 return
 
             while self.is_running:
+                # Check if page is still valid
+                if not self.is_page_valid(page):
+                    self.log("Page has been closed. Stopping worker.")
+                    break
+                
                 # Pick a random keyword (can match multiple domains)
                 keyword = random.choice(keywords)
                 self.log(f"Processing keyword: {keyword} (will match domains: {', '.join(domains)})")
@@ -126,13 +232,19 @@ class ClickAdsWorker(QThread):
                 
                 # 1. Open Google
                 try:
+                    if not self.is_page_valid(page):
+                        break
                     page.goto("https://www.google.com")
                     self.interruptible_sleep(random.uniform(2, 4))
-                except:
+                except Exception as e:
+                    self.log(f"Error opening Google: {e}")
                     break
                 
                 # 2. Search
                 try:
+                    if not self.is_page_valid(page):
+                        break
+                    
                     search_box = None
                     # Try different selectors for Search Box
                     # Find search box using Playwright
@@ -150,21 +262,39 @@ class ClickAdsWorker(QThread):
                         continue
                         
                 except Exception as e:
+                    if "closed" in str(e).lower() or "target" in str(e).lower():
+                        self.log("Browser/page closed during search. Stopping.")
+                        break
                     self.log(f"Search error: {e}")
                     continue
 
+                # Check if page is still valid before CAPTCHA check
+                if not self.is_page_valid(page):
+                    break
+                
                 # Check for CAPTCHA after search
-                if self.detect_recaptcha(page):
-                    self.log("⚠️ Google CAPTCHA detected after search!")
-                    solved = self.solve_recaptcha_with_capsolver(page)
-                    if solved:
-                        self.log("✅ CAPTCHA bypassed successfully!")
-                        # Wait longer for results to load after bypass
-                        self.interruptible_sleep(random.uniform(8, 12))
-                    else:
-                        self.log("❌ Failed to bypass CAPTCHA. Skipping this search...")
-                        continue
+                try:
+                    if self.detect_recaptcha(page):
+                        self.log("⚠️ Google CAPTCHA detected after search!")
+                        solved = self.solve_recaptcha_with_capsolver(page)
+                        if solved:
+                            self.log("✅ CAPTCHA bypassed successfully!")
+                            # Wait longer for results to load after bypass
+                            self.interruptible_sleep(random.uniform(8, 12))
+                        else:
+                            self.log("❌ Failed to bypass CAPTCHA. Skipping this search...")
+                            continue
+                except Exception as e:
+                    if "closed" in str(e).lower() or "target" in str(e).lower():
+                        self.log("Browser/page closed during CAPTCHA check. Stopping.")
+                        break
+                    self.log(f"CAPTCHA check error: {e}")
+                    continue
 
+                # Check if page is still valid before ad scanning
+                if not self.is_page_valid(page):
+                    break
+                
                 # 3. Analyze Ads - Check ALL domains, not just one
                 self.status_signal.emit("Scanning Ads...")
                 clicks_made = 0
@@ -174,6 +304,10 @@ class ClickAdsWorker(QThread):
                     self.log("Scanning for ads...")
                     self.update_action("Scanning Ads")
                     self.interruptible_sleep(random.uniform(2, 4))
+                    
+                    # Check page validity again
+                    if not self.is_page_valid(page):
+                        break
                     
                     # Find ad elements using Playwright
                     ad_elements = page.locator('[data-text-ad], [data-ved], div[data-async-context*="ads"]').all()
@@ -185,6 +319,11 @@ class ClickAdsWorker(QThread):
                     for ad in ad_elements:
                         if not self.is_running or clicks_made >= max_clicks_per_search: 
                             break
+                        
+                        # Check page validity in loop
+                        if not self.is_page_valid(page):
+                            break
+                        
                         try:
                             # Extract links from ad element
                             links = ad.locator("a").all()
@@ -192,23 +331,36 @@ class ClickAdsWorker(QThread):
                             matched_domain = None
                             
                             for link in links:
-                                href = link.get_attribute("href") or ""
-                                data_pcu = link.get_attribute("data-pcu") or ""
-                                displayed_url = link.inner_text() or ""
-                                
-                                # Check if ANY domain matches
-                                for domain in domains:
-                                    if domain in clicked_domains:
-                                        continue
-                                    if domain in href or domain in data_pcu or domain in displayed_url:
-                                        valid_link = link
-                                        matched_domain = domain
-                                        break
-                                
-                                if valid_link:
+                                # Check page validity before accessing link
+                                if not self.is_page_valid(page):
                                     break
+                                
+                                try:
+                                    href = link.get_attribute("href") or ""
+                                    data_pcu = link.get_attribute("data-pcu") or ""
+                                    displayed_url = link.inner_text() or ""
+                                    
+                                    # Check if ANY domain matches
+                                    for domain in domains:
+                                        if domain in clicked_domains:
+                                            continue
+                                        if domain in href or domain in data_pcu or domain in displayed_url:
+                                            valid_link = link
+                                            matched_domain = domain
+                                            break
+                                    
+                                    if valid_link:
+                                        break
+                                except Exception as e:
+                                    if "closed" in str(e).lower() or "target" in str(e).lower():
+                                        raise
+                                    continue
                             
                             if valid_link and matched_domain:
+                                # Check page validity before clicking
+                                if not self.is_page_valid(page):
+                                    break
+                                
                                 self.log(f"Found target ad for {matched_domain}")
                                 self.update_action(f"Clicking Ad: {matched_domain}")
                                 
@@ -230,9 +382,18 @@ class ClickAdsWorker(QThread):
                                 self.interruptible_sleep(random.uniform(2, 4))
                                 
                         except Exception as e:
-                            print(f"Ad check error: {e}")
+                            error_msg = str(e).lower()
+                            if "closed" in error_msg or "target" in error_msg:
+                                self.log("Browser/page closed during ad check. Stopping.")
+                                break
+                            # Don't print every error, just continue
+                            continue
                             
                 except Exception as e:
+                    error_msg = str(e).lower()
+                    if "closed" in error_msg or "target" in error_msg:
+                        self.log("Browser/page closed during ad scan. Stopping.")
+                        break
                     self.log(f"Ad scan error: {e}")
                 
                 # 4. Browse (scroll + random click)
@@ -361,6 +522,11 @@ class ClickAdsWorker(QThread):
         self.log(f"Starting browsing for {self.scroll_duration} seconds...")
         
         while self.is_running and (time.time() - start_time) < self.scroll_duration:
+            # Check if page is still valid
+            if not self.is_page_valid(page):
+                self.log("Page closed during browsing. Stopping scroll.")
+                break
+            
             # Calculate remaining time
             elapsed = time.time() - start_time
             remaining = self.scroll_duration - elapsed
@@ -371,23 +537,33 @@ class ClickAdsWorker(QThread):
             scroll_count += 1
             
             # Smooth Scroll using Playwright page.evaluate
-            direction = random.choice(["up", "down", "down", "down"])
-            if direction == "down":
-                scroll_amount = random.randint(300, 700)
-                steps = random.randint(15, 30)
-                for i in range(steps):
-                    if not self.is_running:
-                        break
-                    page.evaluate(f"window.scrollBy(0, {scroll_amount // steps})")
-                    time.sleep(random.uniform(0.02, 0.05))
-            else:
-                scroll_amount = random.randint(200, 500)
-                steps = random.randint(15, 30)
-                for i in range(steps):
-                    if not self.is_running:
-                        break
-                    page.evaluate(f"window.scrollBy(0, -{scroll_amount // steps})")
-                    time.sleep(random.uniform(0.02, 0.05))
+            # Tăng tỷ lệ scroll down để tự nhiên hơn
+            try:
+                direction = random.choice(["up", "down", "down", "down", "down"])
+                if direction == "down":
+                    scroll_amount = random.randint(400, 800)
+                    # Giảm số steps để scroll nhanh hơn nhưng vẫn mượt
+                    steps = random.randint(10, 20)
+                    for i in range(steps):
+                        if not self.is_running or not self.is_page_valid(page):
+                            break
+                        page.evaluate(f"window.scrollBy(0, {scroll_amount // steps})")
+                        time.sleep(random.uniform(0.01, 0.03))  # Giảm sleep time
+                else:
+                    scroll_amount = random.randint(200, 500)
+                    steps = random.randint(10, 20)
+                    for i in range(steps):
+                        if not self.is_running or not self.is_page_valid(page):
+                            break
+                        page.evaluate(f"window.scrollBy(0, -{scroll_amount // steps})")
+                        time.sleep(random.uniform(0.01, 0.03))  # Giảm sleep time
+            except Exception as e:
+                error_msg = str(e).lower()
+                if "closed" in error_msg or "target" in error_msg:
+                    self.log("Browser/page closed during scroll. Stopping.")
+                    break
+                # Continue if other error
+                pass
             
             # Check time again before sleep
             elapsed = time.time() - start_time
@@ -396,30 +572,37 @@ class ClickAdsWorker(QThread):
             if remaining <= 0:
                 break
             
-            # Sleep between scrolls
-            sleep_time = min(random.uniform(1, 3), remaining)
+            # Giảm sleep time giữa các scroll để scroll nhiều hơn (từ 1-3s xuống 0.2-0.8s)
+            sleep_time = min(random.uniform(0.2, 0.8), remaining)
             self.interruptible_sleep(sleep_time)
             
-            # Random Click on internal links
+            # Random Click on any link (thẻ a) on the page
             if random.random() < 0.5:
                 try:
-                    # Get current hostname
-                    current_host = page.evaluate("window.location.hostname")
+                    # Check page validity before clicking
+                    if not self.is_page_valid(page):
+                        break
                     
-                    # Find all links
+                    # Find all visible links (thẻ a) on the page
                     links = page.locator("a").all()
                     
                     clickable = []
                     for link in links:
+                        # Check page validity in loop
+                        if not self.is_page_valid(page):
+                            break
+                        
                         try:
-                            href = link.get_attribute("href")
-                            if href and current_host in href and len(href) < 150:
-                                if link.is_visible():
+                            # Check if link is visible and has href
+                            if link.is_visible():
+                                href = link.get_attribute("href")
+                                # Accept any link with href (not empty, not just #, not javascript:)
+                                if href and href.strip() and not href.startswith("#") and not href.lower().startswith("javascript:"):
                                     clickable.append(link)
                         except:
                             pass
                     
-                    if clickable:
+                    if clickable and self.is_page_valid(page):
                         target = random.choice(clickable)
                         
                         # Scroll to link
@@ -429,14 +612,24 @@ class ClickAdsWorker(QThread):
                         except:
                             pass
                         
+                        if not self.is_page_valid(page):
+                            break
+                        
                         href = target.get_attribute("href")
-                        self.log(f"Clicking internal link: {href[:50] if href else 'unknown'}...")
+                        self.log(f"Clicking random link: {href[:50] if href else 'unknown'}...")
                         
                         try:
                             target.click()
                         except:
-                            # Fallback to JS click
-                            page.evaluate("(element) => element.click()", target)
+                            # Fallback to JS click using locator's evaluate method
+                            try:
+                                target.evaluate("el => el.click()")
+                            except:
+                                # Last resort: try force click
+                                try:
+                                    target.click(force=True)
+                                except:
+                                    pass
                         
                         # Wait after click
                         elapsed = time.time() - start_time
@@ -445,7 +638,11 @@ class ClickAdsWorker(QThread):
                             sleep_time = min(random.uniform(2, 6), remaining)
                             self.interruptible_sleep(sleep_time)
                 except Exception as e:
-                    self.log(f"Click attempt failed: {e}")
+                    error_msg = str(e).lower()
+                    if "closed" in error_msg or "target" in error_msg:
+                        self.log("Browser/page closed during click. Stopping scroll.")
+                        break
+                    # Don't log every click error
                     pass
         
         total_time = time.time() - start_time
@@ -626,4 +823,6 @@ class ClickAdsWorker(QThread):
 
     def stop(self):
         self.is_running = False
+        if self.rotate_timer:
+            self.rotate_timer.stop()
 
