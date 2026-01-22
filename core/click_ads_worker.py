@@ -6,6 +6,7 @@ from .capsolver_client import CapSolverClient
 import time
 import random
 import re
+from urllib.parse import urlparse
 
 class ClickAdsWorker(QThread):
     log_signal = pyqtSignal(str)
@@ -253,7 +254,8 @@ class ClickAdsWorker(QThread):
                         search_box = page.locator('input[name="q"]').first
                     
                     if search_box.is_visible():
-                        search_box.fill(keyword)
+                        # Type keyword like a human - character by character
+                        self._type_like_human(search_box, keyword)
                         self.interruptible_sleep(random.uniform(0.5, 1.5))
                         search_box.press('Enter')
                         self.interruptible_sleep(random.uniform(3, 5))
@@ -412,6 +414,84 @@ class ClickAdsWorker(QThread):
             self.browser_manager.close_browser(self.profile_id)
             self.status_signal.emit("Stopped")
             self.action_signal.emit("Stopped")
+
+    def _type_like_human(self, search_box, text):
+        """
+        Type text character by character like a human, with natural delays and possible typos.
+        
+        Args:
+            search_box: Playwright locator for the search input
+            text: Text to type
+        """
+        try:
+            # Click on search box first to focus
+            search_box.click()
+            self.interruptible_sleep(random.uniform(0.2, 0.5))
+            
+            # Clear existing content
+            search_box.fill("")
+            self.interruptible_sleep(random.uniform(0.1, 0.3))
+            
+            # Type character by character
+            typed_text = ""
+            i = 0
+            
+            while i < len(text) and self.is_running:
+                char = text[i]
+                
+                # 10-15% chance of making a typo (wrong character) - but not on first or last character
+                if random.random() < 0.12 and len(typed_text) > 0 and i < len(text) - 1 and char != ' ':
+                    # Make a typo: type a wrong character (adjacent key on keyboard)
+                    # Common typos: adjacent keys
+                    adjacent_keys = {
+                        'a': 's', 's': 'a', 'd': 's', 'f': 'd', 'g': 'f',
+                        'q': 'w', 'w': 'q', 'e': 'w', 'r': 'e', 't': 'r',
+                        'z': 'x', 'x': 'z', 'c': 'x', 'v': 'c', 'b': 'v',
+                        '1': '2', '2': '1', '3': '2', '4': '3', '5': '4'
+                    }
+                    
+                    wrong_char = adjacent_keys.get(char.lower(), char)
+                    if char.isupper():
+                        wrong_char = wrong_char.upper()
+                    
+                    # Type wrong character with delay
+                    search_box.type(wrong_char, delay=random.randint(50, 120))
+                    typed_text += wrong_char
+                    self.interruptible_sleep(random.uniform(0.1, 0.25))
+                    
+                    # Realize mistake and backspace
+                    search_box.press('Backspace')
+                    typed_text = typed_text[:-1]
+                    self.interruptible_sleep(random.uniform(0.15, 0.35))
+                    
+                    # Continue with correct character
+                    search_box.type(char, delay=random.randint(50, 120))
+                    typed_text += char
+                else:
+                    # Type correct character with variable delay (50-150ms per character)
+                    search_box.type(char, delay=random.randint(50, 150))
+                    typed_text += char
+                
+                # Variable delay between keystrokes
+                if char == ' ':
+                    # Longer pause between words (200-500ms)
+                    self.interruptible_sleep(random.uniform(0.2, 0.5))
+                elif char in ',.!?':
+                    # Pause after punctuation (150-300ms)
+                    self.interruptible_sleep(random.uniform(0.15, 0.3))
+                else:
+                    # Small random pause between characters (0-50ms) - type() already has delay
+                    self.interruptible_sleep(random.uniform(0.01, 0.05))
+                
+                i += 1
+                
+        except Exception as e:
+            # Fallback to simple fill if typing fails
+            try:
+                search_box.fill(text)
+                self.log(f"Fell back to fill() method due to: {e}")
+            except:
+                self.log(f"Error typing keyword: {e}")
 
     def perform_random_scrolls_and_clicks(self, driver):
         start_time = time.time()
@@ -576,12 +656,19 @@ class ClickAdsWorker(QThread):
             sleep_time = min(random.uniform(0.2, 0.8), remaining)
             self.interruptible_sleep(sleep_time)
             
-            # Random Click on any link (thẻ a) on the page
+            # Random Click on safe internal links only
             if random.random() < 0.5:
                 try:
                     # Check page validity before clicking
                     if not self.is_page_valid(page):
                         break
+                    
+                    # Get current URL to check domain
+                    try:
+                        current_url = page.url
+                        current_domain = urlparse(current_url).netloc
+                    except:
+                        current_domain = None
                     
                     # Find all visible links (thẻ a) on the page
                     links = page.locator("a").all()
@@ -593,11 +680,73 @@ class ClickAdsWorker(QThread):
                             break
                         
                         try:
-                            # Check if link is visible and has href
-                            if link.is_visible():
-                                href = link.get_attribute("href")
-                                # Accept any link with href (not empty, not just #, not javascript:)
-                                if href and href.strip() and not href.startswith("#") and not href.lower().startswith("javascript:"):
+                            # Check if link is visible
+                            if not link.is_visible():
+                                continue
+                            
+                            href = link.get_attribute("href")
+                            if not href or not href.strip():
+                                continue
+                            
+                            href = href.strip()
+                            href_lower = href.lower()
+                            
+                            # Skip unwanted link types
+                            skip_patterns = [
+                                "#",  # Anchor links
+                                "javascript:",  # JavaScript links
+                                "mailto:",  # Email links
+                                "tel:",  # Phone links
+                                "data:",  # Data URIs
+                                "file://",  # File links
+                                "chrome://",  # Chrome internal
+                                "chrome-extension://",  # Extensions
+                                "about:",  # About pages
+                            ]
+                            
+                            if any(href_lower.startswith(pattern) for pattern in skip_patterns):
+                                continue
+                            
+                            # Check for unwanted classes/ids (popup, modal, menu, etc.)
+                            try:
+                                class_attr = link.get_attribute("class") or ""
+                                id_attr = link.get_attribute("id") or ""
+                                combined = (class_attr + " " + id_attr).lower()
+                                
+                                unwanted_keywords = [
+                                    "popup", "modal", "menu", "dropdown", "toggle",
+                                    "close", "cancel", "dismiss", "backdrop",
+                                    "overlay", "sidebar", "nav-toggle", "hamburger",
+                                    "developer", "devtools", "console", "inspect",
+                                    "debug", "f12", "right-click", "context-menu"
+                                ]
+                                
+                                if any(keyword in combined for keyword in unwanted_keywords):
+                                    continue
+                            except:
+                                pass
+                            
+                            # Only accept internal links (same domain) or relative paths
+                            is_internal = False
+                            if current_domain:
+                                try:
+                                    parsed_href = urlparse(href)
+                                    href_domain = parsed_href.netloc
+                                    # Internal link: same domain or relative path (no domain)
+                                    if not href_domain or href_domain == current_domain:
+                                        is_internal = True
+                                except:
+                                    # If parsing fails, check if it's a relative path
+                                    if not href.startswith("http"):
+                                        is_internal = True
+                            else:
+                                # If we can't get domain, only accept relative paths
+                                if not href.startswith("http"):
+                                    is_internal = True
+                            
+                            if is_internal:
+                                # Additional check: make sure it's not too long (likely dynamic/weird URLs)
+                                if len(href) < 200:
                                     clickable.append(link)
                         except:
                             pass
@@ -616,22 +765,19 @@ class ClickAdsWorker(QThread):
                             break
                         
                         href = target.get_attribute("href")
-                        self.log(f"Clicking random link: {href[:50] if href else 'unknown'}...")
+                        self.log(f"Clicking safe internal link: {href[:60] if href else 'unknown'}...")
                         
                         try:
-                            target.click()
+                            # Use timeout to avoid hanging
+                            target.click(timeout=5000)
                         except:
                             # Fallback to JS click using locator's evaluate method
                             try:
-                                target.evaluate("el => el.click()")
+                                target.evaluate("el => { if (el && el.href) el.click(); }")
                             except:
-                                # Last resort: try force click
-                                try:
-                                    target.click(force=True)
-                                except:
-                                    pass
+                                pass
                         
-                        # Wait after click
+                        # Wait after click for page to load
                         elapsed = time.time() - start_time
                         remaining = self.scroll_duration - elapsed
                         if remaining > 0:
@@ -675,13 +821,72 @@ class ClickAdsWorker(QThread):
             self.log(f"Error detecting reCAPTCHA: {e}")
             return False
     
-    def solve_recaptcha_with_capsolver(self, page, website_key="6LfwuyUTAAAAAOAmoS0fdqijC2PbbdH4kjq62Y1b"):
+    def extract_recaptcha_site_key(self, page):
+        """
+        Extract reCAPTCHA site key from the page
+        
+        Args:
+            page: Playwright page object
+            
+        Returns:
+            str: Site key if found, None otherwise
+        """
+        try:
+            # Method 1: From iframe src
+            iframe = page.locator('iframe[src*="google.com/recaptcha"]').first
+            if iframe.count() > 0:
+                src = iframe.get_attribute("src")
+                if src and "k=" in src:
+                    site_key = src.split("k=")[1].split("&")[0]
+                    if len(site_key) > 20:  # Site keys are usually long
+                        return site_key
+            
+            # Method 2: From data-sitekey attribute
+            recaptcha_div = page.locator('[data-sitekey]').first
+            if recaptcha_div.count() > 0:
+                site_key = recaptcha_div.get_attribute("data-sitekey")
+                if site_key and len(site_key) > 20:
+                    return site_key
+            
+            # Method 3: From page source
+            try:
+                page_content = page.content()
+                if 'data-sitekey="' in page_content:
+                    start = page_content.find('data-sitekey="') + len('data-sitekey="')
+                    end = page_content.find('"', start)
+                    site_key = page_content[start:end]
+                    if len(site_key) > 20:
+                        return site_key
+            except:
+                pass
+            
+            # Method 4: From iframe src in page source
+            try:
+                page_content = page.content()
+                if 'recaptcha' in page_content.lower() and 'k=' in page_content:
+                    # Find all occurrences of k= in recaptcha URLs
+                    import re
+                    pattern = r'google\.com/recaptcha[^"]*k=([^"&]+)'
+                    matches = re.findall(pattern, page_content)
+                    if matches:
+                        site_key = matches[0]
+                        if len(site_key) > 20:
+                            return site_key
+            except:
+                pass
+            
+            return None
+        except Exception as e:
+            self.log(f"Error extracting site key: {e}")
+            return None
+    
+    def solve_recaptcha_with_capsolver(self, page, website_key=None):
         """
         Solve reCAPTCHA v2 using CapSolver API
         
         Args:
             page: Playwright page object
-            website_key: reCAPTCHA site key (default is Google Search key)
+            website_key: reCAPTCHA site key (if None, will try to extract from page)
             
         Returns:
             bool: True if CAPTCHA was solved successfully
@@ -697,10 +902,22 @@ class ClickAdsWorker(QThread):
             # Get current URL
             current_url = page.url
             
+            # Extract site key if not provided
+            if not website_key:
+                self.log("🔑 Extracting reCAPTCHA site key from page...")
+                website_key = self.extract_recaptcha_site_key(page)
+                
+                if not website_key:
+                    self.log("⚠️ Could not extract site key, using default Google Search key")
+                    website_key = "6LfwuyUTAAAAAOAmoS0fdqijC2PbbdH4kjq62Y1b"  # Default Google Search key
+                else:
+                    self.log(f"✅ Found site key: {website_key[:20]}...")
+            
             # Initialize CapSolver client
             capsolver = CapSolverClient(self.capsolver_api_key)
             
             # Solve CAPTCHA
+            self.log(f"⏳ Solving CAPTCHA (this may take 10-30 seconds)...")
             result = capsolver.solve_recaptcha_v2(current_url, website_key)
             
             if result.get("success"):

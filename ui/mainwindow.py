@@ -441,7 +441,8 @@ class MainWindow(QMainWindow):
         """Open dialog to configure proxy service for a specific profile"""
         dialog = QDialog(self)
         dialog.setWindowTitle(f"Proxy Service Config - Profile {profile_id}")
-        dialog.setMinimumWidth(500)
+        dialog.setMinimumWidth(600)
+        dialog.setMinimumHeight(400)
         
         layout = QVBoxLayout(dialog)
         
@@ -452,8 +453,11 @@ class MainWindow(QMainWindow):
             "api_key": "",
             "region": "random",
             "province_id": -1,
+            "province_name": "Random",
             "location_id": 0,
+            "location_name": "Random",
             "isp_id": 0,
+            "isp_name": "Random",
             "auto_rotate": False,
             "rotate_interval": 30
         })
@@ -487,35 +491,168 @@ class MainWindow(QMainWindow):
         region_layout.addWidget(region_combo)
         layout.addLayout(region_layout)
         
-        # Province ID (WWProxy)
+        # Province (WWProxy) - ComboBox instead of SpinBox
         province_layout = QHBoxLayout()
-        province_label = QLabel("Province ID (WWProxy, -1 = random):")
-        province_spin = QSpinBox()
-        province_spin.setRange(-1, 1000)
-        province_spin.setValue(current_config.get("province_id", -1))
+        province_label = QLabel("Province (WWProxy):")
+        province_combo = QComboBox()
+        province_combo.setEditable(False)
+        # Add "Random" option first
+        province_combo.addItem("Random (-1)", -1)
         province_layout.addWidget(province_label)
-        province_layout.addWidget(province_spin)
+        province_layout.addWidget(province_combo)
         layout.addLayout(province_layout)
         
-        # Location ID (TMProxy)
+        # Location (TMProxy) - ComboBox instead of SpinBox
         location_layout = QHBoxLayout()
-        location_label = QLabel("Location ID (TMProxy, 0 = random):")
-        location_spin = QSpinBox()
-        location_spin.setRange(0, 100)
-        location_spin.setValue(current_config.get("location_id", 0))
+        location_label = QLabel("Location (TMProxy):")
+        location_combo = QComboBox()
+        location_combo.setEditable(False)
+        # Add "Random" option first
+        location_combo.addItem("Random (0)", 0)
         location_layout.addWidget(location_label)
-        location_layout.addWidget(location_spin)
+        location_layout.addWidget(location_combo)
         layout.addLayout(location_layout)
         
-        # ISP ID (TMProxy)
+        # ISP (TMProxy) - ComboBox instead of SpinBox
         isp_layout = QHBoxLayout()
-        isp_label = QLabel("ISP ID (TMProxy, 0 = random):")
-        isp_spin = QSpinBox()
-        isp_spin.setRange(0, 10)
-        isp_spin.setValue(current_config.get("isp_id", 0))
+        isp_label = QLabel("ISP (TMProxy):")
+        isp_combo = QComboBox()
+        isp_combo.setEditable(False)
+        # Add "Random" option first
+        isp_combo.addItem("Random (0)", 0)
         isp_layout.addWidget(isp_label)
-        isp_layout.addWidget(isp_spin)
+        isp_layout.addWidget(isp_combo)
         layout.addLayout(isp_layout)
+        
+        # Loading label for async operations
+        loading_label = QLabel("Loading...")
+        loading_label.setVisible(False)
+        loading_label.setStyleSheet("color: blue;")
+        layout.addWidget(loading_label)
+        
+        # Function to load WWProxy provinces
+        def load_wwproxy_provinces():
+            if proxy_type_combo.currentText() != "WWProxy":
+                return
+            
+            loading_label.setText("Loading provinces...")
+            loading_label.setVisible(True)
+            dialog.repaint()
+            
+            try:
+                from core.proxy_manager import WWProxyManager
+                manager = WWProxyManager("", -1)  # Dummy key for fetching provinces
+                provinces = manager.get_provinces()
+                
+                province_combo.clear()
+                province_combo.addItem("Random (-1)", -1)
+                
+                current_province_id = current_config.get("province_id", -1)
+                current_index = 0
+                
+                for idx, province in enumerate(provinces):
+                    province_id = province.get("id", -1)
+                    province_name = province.get("name", f"Province {province_id}")
+                    province_combo.addItem(f"{province_name} ({province_id})", province_id)
+                    
+                    if province_id == current_province_id:
+                        current_index = idx + 1  # +1 because of "Random" option
+                
+                province_combo.setCurrentIndex(current_index if current_index > 0 else 0)
+            except Exception as e:
+                self.log(f"Error loading WWProxy provinces: {e}")
+                province_combo.clear()
+                province_combo.addItem("Random (-1)", -1)
+            finally:
+                loading_label.setVisible(False)
+        
+        # Function to load TMProxy locations and ISPs
+        def load_tmproxy_data():
+            if proxy_type_combo.currentText() != "TMProxy":
+                return
+            
+            loading_label.setText("Loading locations and ISPs...")
+            loading_label.setVisible(True)
+            dialog.repaint()
+            
+            try:
+                from core.proxy_manager import TMProxyManager
+                manager = TMProxyManager("", 0, 0)  # Dummy key for fetching data
+                
+                # Load locations
+                locations = manager.get_locations()
+                location_combo.clear()
+                location_combo.addItem("Random (0)", 0)
+                
+                current_location_id = current_config.get("location_id", 0)
+                current_location_index = 0
+                
+                for idx, location in enumerate(locations):
+                    loc_id = location.get("id_location", 0)
+                    loc_name = location.get("name", f"Location {loc_id}")
+                    location_combo.addItem(f"{loc_name}", loc_id)
+                    
+                    if loc_id == current_location_id:
+                        current_location_index = idx + 1
+                
+                location_combo.setCurrentIndex(current_location_index if current_location_index > 0 else 0)
+                
+                # Load ISPs
+                isps = manager.get_isps()
+                isp_combo.clear()
+                isp_combo.addItem("Random (0)", 0)
+                
+                current_isp_id = current_config.get("isp_id", 0)
+                current_isp_index = 0
+                
+                for idx, isp in enumerate(isps):
+                    isp_id = isp.get("id_isp", 0)
+                    isp_name = isp.get("name", f"ISP {isp_id}")
+                    isp_combo.addItem(f"{isp_name} ({isp_id})", isp_id)
+                    
+                    if isp_id == current_isp_id:
+                        current_isp_index = idx + 1
+                
+                isp_combo.setCurrentIndex(current_isp_index if current_isp_index > 0 else 0)
+                
+            except Exception as e:
+                self.log(f"Error loading TMProxy data: {e}")
+                location_combo.clear()
+                location_combo.addItem("Random (0)", 0)
+                isp_combo.clear()
+                isp_combo.addItem("Random (0)", 0)
+            finally:
+                loading_label.setVisible(False)
+        
+        # Update visibility and load data based on proxy type
+        def update_visibility():
+            proxy_type = proxy_type_combo.currentText()
+            region_label.setVisible(proxy_type == "KiotProxy")
+            region_combo.setVisible(proxy_type == "KiotProxy")
+            
+            province_label.setVisible(proxy_type == "WWProxy")
+            province_combo.setVisible(proxy_type == "WWProxy")
+            
+            location_label.setVisible(proxy_type == "TMProxy")
+            location_combo.setVisible(proxy_type == "TMProxy")
+            isp_label.setVisible(proxy_type == "TMProxy")
+            isp_combo.setVisible(proxy_type == "TMProxy")
+            
+            # Load data when switching to specific proxy type
+            if proxy_type == "WWProxy" and province_combo.count() == 1:  # Only "Random" option
+                load_wwproxy_provinces()
+            elif proxy_type == "TMProxy" and location_combo.count() == 1:  # Only "Random" option
+                load_tmproxy_data()
+        
+        proxy_type_combo.currentTextChanged.connect(update_visibility)
+        
+        # Load initial data if proxy type is already set
+        if current_config.get("type") == "WWProxy":
+            load_wwproxy_provinces()
+        elif current_config.get("type") == "TMProxy":
+            load_tmproxy_data()
+        
+        update_visibility()
         
         # Auto Rotate
         auto_rotate_check = QCheckBox("Auto Rotate IP")
@@ -530,21 +667,6 @@ class MainWindow(QMainWindow):
         interval_spin.setValue(current_config.get("rotate_interval", 30))
         interval_layout.addWidget(interval_spin)
         layout.addLayout(interval_layout)
-        
-        # Update visibility based on proxy type
-        def update_visibility():
-            proxy_type = proxy_type_combo.currentText()
-            region_label.setVisible(proxy_type == "KiotProxy")
-            region_combo.setVisible(proxy_type == "KiotProxy")
-            province_label.setVisible(proxy_type == "WWProxy")
-            province_spin.setVisible(proxy_type == "WWProxy")
-            location_label.setVisible(proxy_type == "TMProxy")
-            location_spin.setVisible(proxy_type == "TMProxy")
-            isp_label.setVisible(proxy_type == "TMProxy")
-            isp_spin.setVisible(proxy_type == "TMProxy")
-        
-        proxy_type_combo.currentTextChanged.connect(update_visibility)
-        update_visibility()
         
         # Buttons
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -565,10 +687,23 @@ class MainWindow(QMainWindow):
             if proxy_type_combo.currentText() == "KiotProxy":
                 config["region"] = region_combo.currentText()
             elif proxy_type_combo.currentText() == "WWProxy":
-                config["province_id"] = province_spin.value()
+                province_id = province_combo.currentData()
+                if province_id is None:
+                    province_id = -1
+                config["province_id"] = province_id
+                config["province_name"] = province_combo.currentText()
             elif proxy_type_combo.currentText() == "TMProxy":
-                config["location_id"] = location_spin.value()
-                config["isp_id"] = isp_spin.value()
+                location_id = location_combo.currentData()
+                if location_id is None:
+                    location_id = 0
+                config["location_id"] = location_id
+                config["location_name"] = location_combo.currentText()
+                
+                isp_id = isp_combo.currentData()
+                if isp_id is None:
+                    isp_id = 0
+                config["isp_id"] = isp_id
+                config["isp_name"] = isp_combo.currentText()
             
             self.profile_proxy_services[profile_id_str] = config
             self.save_data()
@@ -1149,13 +1284,13 @@ class MainWindow(QMainWindow):
         width = self.width_spin.value()
         height = self.height_spin.value()
         scale = self.scale_spin.value()
-        # Mobile mode is determined by device_type in Click Ads tab
-        is_mobile = (device_type == "Mobile")
         
         # Start Click Ads Worker
         data_list = self.click_ads_input.toPlainText()
         device_type = self.click_ads_settings.get("device_type", "PC")
         scroll_duration = self.click_ads_settings.get("scroll_duration", 10)
+        # Mobile mode is determined by device_type in Click Ads tab
+        is_mobile = (device_type == "Mobile")
         
         # Get profile name
         profile_name = self.profile_names.get(pid_str, f"Profile {pid_str}")
