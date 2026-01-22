@@ -712,13 +712,16 @@ class ClickAdsWorker(QThread):
             search_box: Playwright locator for the search input
             text: Text to type
         """
+        # Set longer timeout for typing operations (60 seconds to handle long text)
+        typing_timeout = 60000
+        
         try:
             # Click on search box first to focus
-            search_box.click()
+            search_box.click(timeout=typing_timeout)
             self.interruptible_sleep(random.uniform(0.2, 0.5))
             
             # Clear existing content
-            search_box.fill("")
+            search_box.fill("", timeout=typing_timeout)
             self.interruptible_sleep(random.uniform(0.1, 0.3))
             
             # Type character by character
@@ -744,21 +747,21 @@ class ClickAdsWorker(QThread):
                         wrong_char = wrong_char.upper()
                     
                     # Type wrong character with delay
-                    search_box.type(wrong_char, delay=random.randint(50, 120))
+                    search_box.type(wrong_char, delay=random.randint(50, 120), timeout=typing_timeout)
                     typed_text += wrong_char
                     self.interruptible_sleep(random.uniform(0.1, 0.25))
                     
                     # Realize mistake and backspace
-                    search_box.press('Backspace')
+                    search_box.press('Backspace', timeout=typing_timeout)
                     typed_text = typed_text[:-1]
                     self.interruptible_sleep(random.uniform(0.15, 0.35))
                     
                     # Continue with correct character
-                    search_box.type(char, delay=random.randint(50, 120))
+                    search_box.type(char, delay=random.randint(50, 120), timeout=typing_timeout)
                     typed_text += char
                 else:
                     # Type correct character with variable delay (50-150ms per character)
-                    search_box.type(char, delay=random.randint(50, 150))
+                    search_box.type(char, delay=random.randint(50, 150), timeout=typing_timeout)
                     typed_text += char
                 
                 # Variable delay between keystrokes
@@ -774,13 +777,21 @@ class ClickAdsWorker(QThread):
                 
                 i += 1
                 
-        except Exception as e:
-            # Fallback to simple fill if typing fails
+        except PlaywrightTimeoutError as e:
+            # Fallback to simple fill if typing times out
             try:
-                search_box.fill(text)
+                self.log(f"Typing timeout, using fill() method instead...")
+                search_box.fill(text, timeout=typing_timeout)
+                self.log(f"Successfully filled keyword using fill() method")
+            except Exception as fill_error:
+                self.log(f"Error filling keyword: {fill_error}")
+        except Exception as e:
+            # Fallback to simple fill if typing fails for other reasons
+            try:
+                search_box.fill(text, timeout=typing_timeout)
                 self.log(f"Fell back to fill() method due to: {e}")
-            except:
-                self.log(f"Error typing keyword: {e}")
+            except Exception as fill_error:
+                self.log(f"Error typing/filling keyword: {e}, fill error: {fill_error}")
 
     def perform_random_scrolls_and_clicks(self, driver):
         start_time = time.time()
