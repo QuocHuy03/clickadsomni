@@ -31,8 +31,12 @@ class MainWindow(QMainWindow):
         self.name_lang = data.get("name_lang", "English")
         self.schedule_enabled = data.get("schedule_enabled", False)
         self.schedule_time = data.get("schedule_time", "09:00")
-        self.schedule_daily = data.get("schedule_daily", True)
+        self.schedule_daily = data.get("schedule_daily", False)
         self.schedule_last_run = data.get("schedule_last_run", None)
+        
+        # CapSolver API Key
+        self.capsolver_api_key = data.get("capsolver_api_key", "")
+        print(f"[DEBUG MAINWINDOW] Loaded CapSolver API key from file: '{self.capsolver_api_key[:20] if self.capsolver_api_key else 'EMPTY'}...'")
 
 
         # Central Widget
@@ -244,6 +248,32 @@ class MainWindow(QMainWindow):
         self.schedule_group.setLayout(schedule_layout)
         settings_tab_layout.addWidget(self.schedule_group)
         
+        # --- CapSolver Settings ---
+        self.capsolver_group = QGroupBox("CapSolver API (reCAPTCHA Bypass)")
+        capsolver_layout = QVBoxLayout()
+        
+        # API Key Input
+        api_key_layout = QHBoxLayout()
+        self.capsolver_label = QLabel("API Key:")
+        api_key_layout.addWidget(self.capsolver_label)
+        
+        self.capsolver_api_key_input = QLineEdit()
+        self.capsolver_api_key_input.setPlaceholderText("Enter your CapSolver API key")
+        self.capsolver_api_key_input.setEchoMode(QLineEdit.Password)
+        api_key_layout.addWidget(self.capsolver_api_key_input)
+        capsolver_layout.addLayout(api_key_layout)
+        
+        # Description
+        self.capsolver_desc = QLabel("Get API key from capsolver.com | Used to bypass Google reCAPTCHA")
+        self.capsolver_desc.setStyleSheet("color: gray; font-size: 9px;")
+        capsolver_layout.addWidget(self.capsolver_desc)
+        
+        self.capsolver_group.setLayout(capsolver_layout)
+        settings_tab_layout.addWidget(self.capsolver_group)
+        
+        # Set loaded API key
+        self.capsolver_api_key_input.setText(self.capsolver_api_key)
+        
         # Save Button
         self.save_settings_btn = QPushButton("Save All Settings")
         self.save_settings_btn.clicked.connect(self.save_settings)
@@ -251,6 +281,36 @@ class MainWindow(QMainWindow):
         
         settings_tab_layout.addStretch()
         self.tabs.addTab(self.settings_tab, "Settings")
+        
+        # ================== TAB 5: HISTORY ==================
+        self.history_tab = QWidget()
+        history_layout = QVBoxLayout(self.history_tab)
+        
+        # History Table
+        self.history_table = QTableWidget()
+        self.history_table.setColumnCount(4)
+        self.history_table.setHorizontalHeaderLabels(["Profile", "Domain", "Clicks", "Last Click"])
+        self.history_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.history_table.setAlternatingRowColors(True)
+        self.history_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.history_table.setSelectionBehavior(QTableWidget.SelectRows)
+        history_layout.addWidget(self.history_table)
+        
+        # History Controls
+        history_controls = QHBoxLayout()
+        self.clear_history_btn = QPushButton("Clear History")
+        self.clear_history_btn.setStyleSheet("background-color: #f44336; color: white; font-weight: bold; padding: 8px;")
+        self.clear_history_btn.clicked.connect(self.clear_history)
+        history_controls.addWidget(self.clear_history_btn)
+        history_controls.addStretch()
+        history_layout.addLayout(history_controls)
+        
+        self.tabs.addTab(self.history_tab, "History")
+        
+        # Initialize history data
+        self.click_history = {}  # Structure: {profile_id: {domain: {'count': int, 'last_time': str}}}
+        self.load_history()
+        self.update_history_table()
         
 
         
@@ -285,6 +345,10 @@ class MainWindow(QMainWindow):
         self.update_schedule_status()
         self.update_help_text()
         self.log("Application started.")
+        if self.capsolver_api_key:
+            self.log(f"CapSolver Key loaded: ...{self.capsolver_api_key[-6:]}")
+        else:
+            self.log("CapSolver Key: Not set")
 
     def load_data(self):
         try:
@@ -294,7 +358,8 @@ class MainWindow(QMainWindow):
                     if "names" not in data and "count" not in data:
                          return {"names": data, "count": max(5, len(data)), "proxies": {}, "cookies": {}}
                     return data
-        except:
+        except Exception as e:
+            print(f"[ERROR] Failed to load profiles.json: {e}")
             pass
         return {"names": {}, "count": 0, "proxies": {}, "cookies": {}}
 
@@ -315,6 +380,7 @@ class MainWindow(QMainWindow):
                 "schedule_last_run": getattr(self, "schedule_last_run", None),
                 "click_ads_data": self.click_ads_data,
                 "click_ads_settings": self.click_ads_settings,
+                "capsolver_api_key": self.capsolver_api_key_input.text(),
                 "settings": {
                     "width": self.width_spin.value(),
                     "height": self.height_spin.value(),
@@ -336,6 +402,9 @@ class MainWindow(QMainWindow):
 
 
     def save_settings(self):
+        # Update capsolver API key from input
+        self.capsolver_api_key = self.capsolver_api_key_input.text()
+        
         # We just call save_data to persist everything
         self.save_data()
         self.schedule_enabled = self.schedule_enable_check.isChecked()
@@ -486,29 +555,39 @@ class MainWindow(QMainWindow):
         self.table.setCellWidget(row_idx, 5, controls_widget)
 
     def add_profile(self):
+        from PyQt5.QtWidgets import QInputDialog
+        
+        # Show input dialog for profile name
+        profile_name, ok = QInputDialog.getText(
+            self, 
+            'Enter Profile Name',  # Dialog title
+            'Profile Name:',  # Label
+            text=f'Profile {self.profile_count + 1}'  # Default value
+        )
+        
+        # User cancelled or entered empty name
+        if not ok:
+            return
+        
+        # Validate: trim whitespace and check if empty
+        profile_name = profile_name.strip()
+        if not profile_name:
+            QMessageBox.warning(self, 'Invalid Name', 'Profile name cannot be empty!')
+            return
+        
+        # Create the profile
         self.profile_count += 1
         self.table.setRowCount(self.profile_count)
         
-        # Get name from fingerprint JSON file
-        from core.browser_manager import BrowserManager
-        browser_manager = BrowserManager()
-        fingerprint = browser_manager.get_fingerprint(str(self.profile_count))
-        
-        if fingerprint and 'gologin' in fingerprint:
-            # Use the name from JSON file
-            name = fingerprint['gologin'].get('name', f"Profile {self.profile_count}")
-        else:
-            # Fallback if JSON doesn't have name
-            name = f"Profile {self.profile_count}"
-        
-        self.profile_names[str(self.profile_count)] = name
+        # Save the custom name
+        self.profile_names[str(self.profile_count)] = profile_name
 
         self.is_initializing_table = True
         self.render_row(self.profile_count - 1)
         self.is_initializing_table = False
         
         self.save_data()
-        self.log(f"Added Profile {self.profile_count}.")
+        self.log(f'Added Profile {self.profile_count}: "{profile_name}"')
     
     def delete_profile(self, profile_id):
         """Delete a profile by ID"""
@@ -574,8 +653,7 @@ class MainWindow(QMainWindow):
         
         # Update profile count
         self.profile_count -= 1
-        if self.profile_count < 1:
-            self.profile_count = 1
+        # Allow profile_count to be 0 (no profiles)
         
         # Rebuild workers dict with new IDs
         old_workers = self.workers.copy()
@@ -640,6 +718,12 @@ class MainWindow(QMainWindow):
             device_type = self.click_ads_settings.get("device_type", "PC")
             scroll_duration = self.click_ads_settings.get("scroll_duration", 10)
             
+            # Get profile name
+            profile_name = self.profile_names.get(str(profile_id), f"Profile {profile_id}")
+            
+            # Debug: Check API key before passing to worker
+            print(f"[DEBUG MAINWINDOW] Starting worker for Profile {profile_id}. self.capsolver_api_key repr={repr(self.capsolver_api_key)}")
+            
             worker = ClickAdsWorker(
                 profile_id=str(profile_id),
                 data_list=data_list,
@@ -647,7 +731,9 @@ class MainWindow(QMainWindow):
                 scroll_duration=scroll_duration,
                 proxy=proxy,
                 cookie=cookie,
-                window_args=self.profile_settings
+                window_args=self.profile_settings,
+                profile_name=profile_name,
+                capsolver_api_key=self.capsolver_api_key
             )
         else:
             # Start Facebook Comment Worker (Original)
@@ -691,6 +777,10 @@ class MainWindow(QMainWindow):
         # Connect status signal
         worker.status_signal.connect(lambda s, r=int(profile_id)-1: self.update_status_cell(r, s))
         worker.action_signal.connect(lambda s, r=int(profile_id)-1: self.update_action_cell(r, s))
+        
+        # Connect click tracking for history
+        if hasattr(worker, 'click_tracked'):
+            worker.click_tracked.connect(self.track_click)
         
         # Connect finished signal to cleanup
         worker.finished.connect(lambda pid=str(profile_id): self.on_worker_finished(pid))
@@ -803,6 +893,9 @@ class MainWindow(QMainWindow):
         device_type = self.click_ads_settings.get("device_type", "PC")
         scroll_duration = self.click_ads_settings.get("scroll_duration", 10)
         
+        # Get profile name
+        profile_name = self.profile_names.get(pid_str, f"Profile {pid_str}")
+        
         worker = ClickAdsWorker(
             profile_id=pid_str,
             data_list=data_list,
@@ -810,13 +903,20 @@ class MainWindow(QMainWindow):
             scroll_duration=scroll_duration,
             proxy=proxy,
             cookie=cookie,
-            window_args={'width': width, 'height': height, 'scale': scale, 'total': self.profile_count, 'is_mobile': is_mobile}
+            window_args={'width': width, 'height': height, 'scale': scale, 'total': self.profile_count, 'is_mobile': is_mobile},
+            profile_name=profile_name,
+            capsolver_api_key=self.capsolver_api_key
         )
 
 
         worker.log_signal.connect(self.log)
         worker.status_signal.connect(lambda status, r=int(profile_id)-1: self.update_status(r, status))
         worker.action_signal.connect(lambda action, r=int(profile_id)-1: self.update_action(r, action))
+        
+        # Connect click tracking for history
+        if hasattr(worker, 'click_tracked'):
+            worker.click_tracked.connect(self.track_click)
+        
         worker.finished.connect(lambda r=int(profile_id)-1: self.on_worker_finished(r))
         
         worker.start()
@@ -982,6 +1082,9 @@ class MainWindow(QMainWindow):
                 "schedule_enable": "Enable Scheduled Start",
                 "schedule_time_label": "Start Time:",
                 "schedule_daily": "Repeat Daily",
+                # Settings - CapSolver
+                "capsolver_group": "CapSolver API (reCAPTCHA Bypass)",
+                "capsolver_label": "API Key:",
                 # Help Tab
                 "help_tab": "Help",
             },
@@ -1018,6 +1121,9 @@ class MainWindow(QMainWindow):
                 "schedule_enable": "Bật Hẹn Giờ Chạy",
                 "schedule_time_label": "Giờ Bắt Đầu:",
                 "schedule_daily": "Lặp Lại Hàng Ngày",
+                # Settings - CapSolver
+                "capsolver_group": "CapSolver API (Vượt reCAPTCHA)",
+                "capsolver_label": "API Key:",
                 # Help Tab
                 "help_tab": "Hướng Dẫn",
             }
@@ -1060,6 +1166,9 @@ class MainWindow(QMainWindow):
         self.schedule_enable_check.setText(t["schedule_enable"])
         self.schedule_time_label.setText(t["schedule_time_label"])
         self.schedule_daily_check.setText(t["schedule_daily"])
+        
+        self.capsolver_group.setTitle(t["capsolver_group"])
+        self.capsolver_label.setText(t["capsolver_label"])
 
     
     def update_help_text(self):
@@ -1227,3 +1336,89 @@ class MainWindow(QMainWindow):
         lang = getattr(self, 'ui_lang', 'English')
         content = help_content.get(lang, help_content['English'])
         self.help_text.setHtml(content)
+    # ==================== HISTORY METHODS ====================
+    
+    def load_history(self):
+        """Load click history from history.json"""
+        try:
+            if os.path.exists("history.json"):
+                with open("history.json", "r", encoding='utf-8') as f:
+                    self.click_history = json.load(f)
+        except Exception as e:
+            self.log(f"Error loading history: {e}")
+            self.click_history = {}
+    
+    def save_history(self):
+        """Save click history to history.json"""
+        try:
+            with open("history.json", "w", encoding='utf-8') as f:
+                json.dump(self.click_history, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            self.log(f"Error saving history: {e}")
+    
+    def track_click(self, profile_id, domain):
+        """Track an ad click for history"""
+        import datetime
+        
+        # Initialize profile history if not exists
+        if profile_id not in self.click_history:
+            self.click_history[profile_id] = {}
+        
+        # Initialize domain history if not exists  
+        if domain not in self.click_history[profile_id]:
+            self.click_history[profile_id][domain] = {'count': 0, 'last_time': ''}
+        
+        # Increment click count
+        self.click_history[profile_id][domain]['count'] += 1
+        self.click_history[profile_id][domain]['last_time'] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        
+        # Save and update display
+        self.save_history()
+        self.update_history_table()
+        
+        profile_name = self.profile_names.get(profile_id, f"Profile {profile_id}")
+        count = self.click_history[profile_id][domain]['count']
+        self.log(f"[{profile_name}] Clicked '{domain}' - Total: {count} times")
+    
+    def update_history_table(self):
+        """Update history table display"""
+        self.history_table.setRowCount(0)
+        
+        row = 0
+        for profile_id, domains in self.click_history.items():
+            profile_name = self.profile_names.get(profile_id, f"Profile {profile_id}")
+            
+            for domain, data in domains.items():
+                self.history_table.insertRow(row)
+                
+                # Profile Name
+                self.history_table.setItem(row, 0, QTableWidgetItem(profile_name))
+                
+                # Domain
+                self.history_table.setItem(row, 1, QTableWidgetItem(domain))
+                
+                # Click Count
+                count_item = QTableWidgetItem(str(data['count']))
+                count_item.setTextAlignment(Qt.AlignCenter)
+                self.history_table.setItem(row, 2, count_item)
+                
+                # Last Click Time
+                self.history_table.setItem(row, 3, QTableWidgetItem(data['last_time']))
+                
+                row += 1
+    
+    def clear_history(self):
+        """Clear all click history"""
+        reply = QMessageBox.question(
+            self,
+            "Confirm Clear",
+            "Are you sure you want to clear all click history?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No
+        )
+        
+        if reply == QMessageBox.Yes:
+            self.click_history = {}
+            self.save_history()
+            self.update_history_table()
+            self.log("History cleared.")

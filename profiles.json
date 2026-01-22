@@ -1,16 +1,19 @@
 {
   "names": {
     "1": "Profile 1",
-    "2": "profile 2",
-    "3": "profile 2",
-    "4": "profile 2"
+    "2": "Profile 2",
+    "3": "Profile 3"
   },
-  "count": 4,
+  "count": 3,
   "proxies": {
-    "1": ""
+    "1": "",
+    "2": "",
+    "3": ""
   },
   "cookies": {
-    "1": ""
+    "1": "",
+    "2": "",
+    "3": ""
   },
   "ui_lang": "English",
   "name_lang": "English",
@@ -23,6 +26,7 @@
     "device_type": "Mobile",
     "scroll_duration": 10
   },
+  "capsolver_api_key": "CAP-5016D3D16B9EA5B0FAD875B86AFE89A8A9F875D0CA1F378848BB392E1D0E6CBA",
   "settings": {
     "width": 500,
     "height": 600,

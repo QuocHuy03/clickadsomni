@@ -1,0 +1,107 @@
+{
+    "gologin": {
+        "audioContext": {
+            "enable": true,
+            "noiseValue": 3.891456273821e-8
+        },
+        "canvasMode": "off",
+        "canvasNoise": 0.65719283,
+        "client_rects_noise_enable": false,
+        "deviceMemory": 8192,
+        "dns": "",
+        "doNotTrack": false,
+        "geoLocation": {
+            "accuracy": 100,
+            "latitude": 35.6762,
+            "longitude": 139.6503,
+            "mode": "prompt"
+        },
+        "getClientRectsNoice": 9.31847,
+        "get_client_rects_noise": 9.31847,
+        "hardwareConcurrency": 12,
+        "icon": {
+            "avatar": {
+                "enabled": true,
+                "windows_icons": {
+                    "32": "32.png"
+                }
+            }
+        },
+        "is_m1": false,
+        "langHeader": "ja-JP,ja;q=0.9,en-US;q=0.8,en;q=0.7",
+        "languages": "ja-JP,ja,en-US,en",
+        "mediaDevices": {
+            "audioInputs": 1,
+            "audioOutputs": 2,
+            "enable": true,
+            "uid": "c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3",
+            "videoInputs": 1
+        },
+        "mobile": {
+            "device_scale_factor": 1,
+            "enable": false,
+            "height": 1080,
+            "width": 1920
+        },
+        "name": "Desktop Profile 3",
+        "navigator": {
+            "max_touch_points": 0,
+            "platform": "Win32"
+        },
+        "plugins": {
+            "all_enable": true,
+            "flash_enable": false
+        },
+        "profile_id": "web_profile_003",
+        "proxy": {
+            "mode": "system",
+            "password": "",
+            "schema": "http",
+            "server": "",
+            "username": ""
+        },
+        "screenHeight": 1080,
+        "screenWidth": 1920,
+        "startupUrl": "",
+        "startup_urls": [
+            ""
+        ],
+        "storage": {
+            "enable": true
+        },
+        "timezone": {
+            "id": "Asia/Tokyo"
+        },
+        "unpinable_extension_names": [
+            "passwords-ext"
+        ],
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0",
+        "userId": "user_desktop_003",
+        "userPlanName": "premium",
+        "webGl": {
+            "mode": true,
+            "renderer": "ANGLE (Intel, Intel(R) UHD Graphics 770 (0x00004680) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+            "vendor": "Google Inc. (Intel)"
+        },
+        "webGpu": {
+            "api": {
+                "adapter": true,
+                "compat": true,
+                "context": true,
+                "device": true,
+                "gpu": true,
+                "offscreen": true,
+                "twoD": true
+            }
+        },
+        "webgl": {
+            "metadata": {
+                "mode": true,
+                "renderer": "ANGLE (Intel, Intel(R) UHD Graphics 770 (0x00004680) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+                "vendor": "Google Inc. (Intel)"
+            }
+        },
+        "webglNoiceEnable": false,
+        "webglNoiseValue": 51.234
+    }
+}
