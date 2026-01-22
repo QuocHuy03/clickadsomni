@@ -26,7 +26,15 @@ class MainWindow(QMainWindow):
         self.profile_count = data.get("count", 5)
         self.profile_settings = data.get("settings", {"width": 500, "height": 600, "scale": 0.7})
         self.click_ads_data = data.get("click_ads_data", "")
-        self.click_ads_settings = data.get("click_ads_settings", {"device_type": "PC", "scroll_duration": 10})
+        self.click_ads_settings = data.get("click_ads_settings", {
+            "device_type": "PC", 
+            "scroll_duration": 10,
+            "max_captcha_before_restart": 3,
+            "max_clicks_before_restart": 20,
+            "min_restart_interval": 300,  # 5 minutes in seconds
+            "max_retry_on_error": 3,  # Max retries when encountering proxy/network errors
+            "auto_rotate_on_proxy_error": True  # Auto rotate IP when proxy error occurs
+        })
         
         self.ui_lang = data.get("ui_lang", "English")
         self.name_lang = data.get("name_lang", "English")
@@ -126,21 +134,87 @@ class MainWindow(QMainWindow):
         
         # Settings
         click_settings_group = QGroupBox("Click Ads Settings")
-        click_settings_layout = QHBoxLayout()
+        click_settings_layout = QVBoxLayout()
         
+        # First row: Device Type and Scroll Duration
+        row1_layout = QHBoxLayout()
         self.device_type_label = QLabel("Device Type:")
-        click_settings_layout.addWidget(self.device_type_label)
+        row1_layout.addWidget(self.device_type_label)
         self.device_type_combo = QComboBox()
         self.device_type_combo.addItems(["PC", "Mobile"])
         self.device_type_combo.setCurrentText(self.click_ads_settings.get("device_type", "PC"))
-        click_settings_layout.addWidget(self.device_type_combo)
+        row1_layout.addWidget(self.device_type_combo)
         
-        self.scroll_duration_label = QLabel("Scroll Duration (s) / Thời gian lướt:")
-        click_settings_layout.addWidget(self.scroll_duration_label)
+        self.scroll_duration_label = QLabel("Scroll Duration (s):")
+        row1_layout.addWidget(self.scroll_duration_label)
         self.scroll_duration_spin = QSpinBox()
         self.scroll_duration_spin.setRange(5, 300)
         self.scroll_duration_spin.setValue(self.click_ads_settings.get("scroll_duration", 10))
-        click_settings_layout.addWidget(self.scroll_duration_spin)
+        row1_layout.addWidget(self.scroll_duration_spin)
+        row1_layout.addStretch()
+        click_settings_layout.addLayout(row1_layout)
+        
+        # Second row: IP Rotation Settings
+        ip_rotation_label = QLabel("IP Rotation Settings (Auto Restart):")
+        ip_rotation_label.setStyleSheet("font-weight: bold; margin-top: 10px;")
+        click_settings_layout.addWidget(ip_rotation_label)
+        
+        row2_layout = QHBoxLayout()
+        self.captcha_restart_label = QLabel("Max CAPTCHAs before restart:")
+        row2_layout.addWidget(self.captcha_restart_label)
+        self.captcha_restart_spin = QSpinBox()
+        self.captcha_restart_spin.setRange(1, 10)
+        self.captcha_restart_spin.setValue(self.click_ads_settings.get("max_captcha_before_restart", 3))
+        self.captcha_restart_spin.setToolTip("Restart browser with new IP after this many consecutive CAPTCHAs")
+        row2_layout.addWidget(self.captcha_restart_spin)
+        row2_layout.addStretch()
+        click_settings_layout.addLayout(row2_layout)
+        
+        row3_layout = QHBoxLayout()
+        self.clicks_restart_label = QLabel("Max clicks before restart:")
+        row3_layout.addWidget(self.clicks_restart_label)
+        self.clicks_restart_spin = QSpinBox()
+        self.clicks_restart_spin.setRange(5, 100)
+        self.clicks_restart_spin.setValue(self.click_ads_settings.get("max_clicks_before_restart", 20))
+        self.clicks_restart_spin.setToolTip("Restart browser with new IP after this many ad clicks")
+        row3_layout.addWidget(self.clicks_restart_spin)
+        row3_layout.addStretch()
+        click_settings_layout.addLayout(row3_layout)
+        
+        row4_layout = QHBoxLayout()
+        self.min_interval_label = QLabel("Min restart interval (minutes):")
+        row4_layout.addWidget(self.min_interval_label)
+        self.min_interval_spin = QSpinBox()
+        self.min_interval_spin.setRange(1, 60)
+        self.min_interval_spin.setValue(self.click_ads_settings.get("min_restart_interval", 300) // 60)  # Convert seconds to minutes
+        self.min_interval_spin.setToolTip("Minimum time (in minutes) between automatic restarts")
+        row4_layout.addWidget(self.min_interval_spin)
+        row4_layout.addStretch()
+        click_settings_layout.addLayout(row4_layout)
+        
+        # Third section: Error Handling Settings
+        error_handling_label = QLabel("Error Handling Settings:")
+        error_handling_label.setStyleSheet("font-weight: bold; margin-top: 10px;")
+        click_settings_layout.addWidget(error_handling_label)
+        
+        row5_layout = QHBoxLayout()
+        self.max_retry_label = QLabel("Max retries on proxy/network error:")
+        row5_layout.addWidget(self.max_retry_label)
+        self.max_retry_spin = QSpinBox()
+        self.max_retry_spin.setRange(1, 10)
+        self.max_retry_spin.setValue(self.click_ads_settings.get("max_retry_on_error", 3))
+        self.max_retry_spin.setToolTip("Number of times to retry when encountering proxy authentication or network errors")
+        row5_layout.addWidget(self.max_retry_spin)
+        row5_layout.addStretch()
+        click_settings_layout.addLayout(row5_layout)
+        
+        row6_layout = QHBoxLayout()
+        self.auto_rotate_on_error_checkbox = QCheckBox("Auto rotate IP on proxy error")
+        self.auto_rotate_on_error_checkbox.setChecked(self.click_ads_settings.get("auto_rotate_on_proxy_error", True))
+        self.auto_rotate_on_error_checkbox.setToolTip("Automatically get new IP/proxy when proxy authentication error occurs")
+        row6_layout.addWidget(self.auto_rotate_on_error_checkbox)
+        row6_layout.addStretch()
+        click_settings_layout.addLayout(row6_layout)
         
         click_settings_group.setLayout(click_settings_layout)
         click_ads_layout.addWidget(click_settings_group)
@@ -421,6 +495,11 @@ class MainWindow(QMainWindow):
         self.click_ads_data = self.click_ads_input.toPlainText()
         self.click_ads_settings["device_type"] = self.device_type_combo.currentText()
         self.click_ads_settings["scroll_duration"] = self.scroll_duration_spin.value()
+        self.click_ads_settings["max_captcha_before_restart"] = self.captcha_restart_spin.value()
+        self.click_ads_settings["max_clicks_before_restart"] = self.clicks_restart_spin.value()
+        self.click_ads_settings["min_restart_interval"] = self.min_interval_spin.value() * 60  # Convert minutes to seconds
+        self.click_ads_settings["max_retry_on_error"] = self.max_retry_spin.value()
+        self.click_ads_settings["auto_rotate_on_proxy_error"] = self.auto_rotate_on_error_checkbox.isChecked()
         self.save_data()
         self.log("Click Ads settings saved.")
 
@@ -1083,9 +1162,40 @@ class MainWindow(QMainWindow):
             data_list = self.click_ads_input.toPlainText()
             device_type = self.click_ads_settings.get("device_type", "PC")
             scroll_duration = self.click_ads_settings.get("scroll_duration", 10)
+            max_captcha_before_restart = self.click_ads_settings.get("max_captcha_before_restart", 3)
+            max_clicks_before_restart = self.click_ads_settings.get("max_clicks_before_restart", 20)
+            min_restart_interval = self.click_ads_settings.get("min_restart_interval", 300)
+            max_retry_on_error = self.click_ads_settings.get("max_retry_on_error", 3)
+            auto_rotate_on_proxy_error = self.click_ads_settings.get("auto_rotate_on_proxy_error", True)
             
             # Get profile name
             profile_name = self.profile_names.get(str(profile_id), f"Profile {profile_id}")
+            
+            # Get proxy service config for this profile (profile-specific or global)
+            pid_str = str(profile_id)
+            profile_proxy_config = self.profile_proxy_services.get(pid_str, {})
+            if profile_proxy_config.get("type") != "None":
+                proxy_service_config = {
+                    "type": profile_proxy_config.get("type", "None"),
+                    "api_key": profile_proxy_config.get("api_key", ""),
+                    "region": profile_proxy_config.get("region", "random"),
+                    "province_id": profile_proxy_config.get("province_id", -1),
+                    "location_id": profile_proxy_config.get("location_id", 0),
+                    "isp_id": profile_proxy_config.get("isp_id", 0),
+                    "auto_rotate": profile_proxy_config.get("auto_rotate", False),
+                    "rotate_interval": profile_proxy_config.get("rotate_interval", 30)
+                }
+            else:
+                proxy_service_config = {
+                    "type": self.proxy_service_type,
+                    "api_key": self.proxy_api_key,
+                    "region": self.proxy_region,
+                    "province_id": self.proxy_province_id,
+                    "location_id": getattr(self, 'proxy_location_id', 0),
+                    "isp_id": getattr(self, 'proxy_isp_id', 0),
+                    "auto_rotate": self.proxy_auto_rotate,
+                    "rotate_interval": self.proxy_rotate_interval
+                }
             
             # Debug: Check API key before passing to worker
             print(f"[DEBUG MAINWINDOW] Starting worker for Profile {profile_id}. self.capsolver_api_key repr={repr(self.capsolver_api_key)}")
@@ -1099,7 +1209,13 @@ class MainWindow(QMainWindow):
                 cookie=cookie,
                 window_args=self.profile_settings,
                 profile_name=profile_name,
-                capsolver_api_key=self.capsolver_api_key
+                capsolver_api_key=self.capsolver_api_key,
+                proxy_service_config=proxy_service_config,
+                max_captcha_before_restart=max_captcha_before_restart,
+                max_clicks_before_restart=max_clicks_before_restart,
+                min_restart_interval=min_restart_interval,
+                max_retry_on_error=max_retry_on_error,
+                auto_rotate_on_proxy_error=auto_rotate_on_proxy_error
             )
         else:
             # Start Facebook Comment Worker (Original)
@@ -1289,6 +1405,9 @@ class MainWindow(QMainWindow):
         data_list = self.click_ads_input.toPlainText()
         device_type = self.click_ads_settings.get("device_type", "PC")
         scroll_duration = self.click_ads_settings.get("scroll_duration", 10)
+        max_captcha_before_restart = self.click_ads_settings.get("max_captcha_before_restart", 3)
+        max_clicks_before_restart = self.click_ads_settings.get("max_clicks_before_restart", 20)
+        min_restart_interval = self.click_ads_settings.get("min_restart_interval", 300)
         # Mobile mode is determined by device_type in Click Ads tab
         is_mobile = (device_type == "Mobile")
         
@@ -1381,6 +1500,9 @@ class MainWindow(QMainWindow):
                     except:
                         pass
         
+        max_retry_on_error = self.click_ads_settings.get("max_retry_on_error", 3)
+        auto_rotate_on_proxy_error = self.click_ads_settings.get("auto_rotate_on_proxy_error", True)
+        
         worker = ClickAdsWorker(
             profile_id=pid_str,
             data_list=data_list,
@@ -1391,7 +1513,12 @@ class MainWindow(QMainWindow):
             window_args={'width': width, 'height': height, 'scale': scale, 'total': self.profile_count, 'is_mobile': is_mobile},
             profile_name=profile_name,
             capsolver_api_key=self.capsolver_api_key,
-            proxy_service_config=proxy_service_config
+            proxy_service_config=proxy_service_config,
+            max_captcha_before_restart=max_captcha_before_restart,
+            max_clicks_before_restart=max_clicks_before_restart,
+            min_restart_interval=min_restart_interval,
+            max_retry_on_error=max_retry_on_error,
+            auto_rotate_on_proxy_error=auto_rotate_on_proxy_error
         )
 
 

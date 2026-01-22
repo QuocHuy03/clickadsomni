@@ -14,7 +14,7 @@ class ClickAdsWorker(QThread):
     action_signal = pyqtSignal(str)
     click_tracked = pyqtSignal(str, str)  # Signal: (profile_id, domain)
 
-    def __init__(self, profile_id, data_list, device_type="PC", scroll_duration=10, proxy=None, cookie=None, window_args=None, profile_name=None, capsolver_api_key="", proxy_service_config=None):
+    def __init__(self, profile_id, data_list, device_type="PC", scroll_duration=10, proxy=None, cookie=None, window_args=None, profile_name=None, capsolver_api_key="", proxy_service_config=None, max_captcha_before_restart=3, max_clicks_before_restart=20, min_restart_interval=300, max_retry_on_error=3, auto_rotate_on_proxy_error=True):
         super().__init__()
         self.profile_id = profile_id
         self.data_list = data_list # List of "keyword|domain"
@@ -41,6 +41,18 @@ class ClickAdsWorker(QThread):
         
         self.is_running = True
         self.browser_manager = BrowserManager()
+        
+        # Track CAPTCHA frequency and clicks for auto IP rotation (configurable from settings)
+        self.captcha_count = 0  # Count consecutive CAPTCHAs
+        self.max_captcha_before_restart = max_captcha_before_restart  # Restart after N consecutive CAPTCHAs
+        self.clicks_since_restart = 0  # Track clicks since last restart
+        self.max_clicks_before_restart = max_clicks_before_restart  # Restart after N clicks
+        self.last_restart_time = time.time()
+        self.min_restart_interval = min_restart_interval  # Minimum time between restarts (in seconds)
+        
+        # Error handling settings
+        self.max_retry_on_error = max_retry_on_error  # Max retries on proxy/network errors
+        self.auto_rotate_on_proxy_error = auto_rotate_on_proxy_error  # Auto rotate IP on proxy error
         
         # Initialize proxy manager if service is configured
         if proxy_service_config and proxy_service_config.get("type") != "None":
@@ -95,7 +107,7 @@ class ClickAdsWorker(QThread):
             self.log(f"Error initializing proxy manager: {e}")
     
     def _rotate_proxy(self):
-        """Rotate to new proxy"""
+        """Rotate to new proxy and restart browser"""
         if not self.proxy_manager or not self.is_running:
             return
         
@@ -112,15 +124,197 @@ class ClickAdsWorker(QThread):
                 else:
                     new_proxy = self.proxy_manager.format_proxy_string(proxy_data)
                 
-                if new_proxy:
-                    self.proxy = new_proxy
-                    self.log(f"✅ New IP: {new_proxy}")
-                    # Note: Browser sẽ cần restart để áp dụng proxy mới
-                    # Có thể thêm logic restart browser ở đây nếu cần
+                    if new_proxy:
+                        self.proxy = new_proxy
+                        self.log(f"✅ New IP: {new_proxy}")
+                        # Restart browser with new IP (returns page, but we don't need it here for timer-based rotation)
+                        self._restart_browser_with_new_ip()
             else:
                 self.log("❌ Failed to get new proxy")
         except Exception as e:
             self.log(f"Error rotating proxy: {e}")
+    
+    def _restart_browser_with_new_ip(self):
+        """Restart browser with new IP/proxy
+        
+        Returns:
+            Page object if successful, None otherwise
+        """
+        if not self.is_running:
+            return None
+        
+        # Save old proxy in case we need to fallback
+        old_proxy = self.proxy
+        
+        try:
+            self.log("🔄 Restarting browser with new IP...")
+            self.status_signal.emit("Restarting Browser...")
+            
+            # Close current browser (if exists)
+            try:
+                self.browser_manager.close_browser(self.profile_id)
+                self.interruptible_sleep(2)
+            except:
+                pass  # Browser might already be closed
+            
+            # Callback to handle proxy failure
+            def on_proxy_failed(profile_id, old_proxy):
+                """Callback when proxy fails - try to get new proxy from service"""
+                if self.proxy_manager:
+                    try:
+                        self.log(f"🔄 Proxy failed, trying to get new proxy from service...")
+                        proxy_data = self.proxy_manager.get_new_proxy()
+                        if proxy_data:
+                            from core.proxy_manager import KiotProxyManager, TMProxyManager
+                            if isinstance(self.proxy_manager, KiotProxyManager):
+                                new_proxy = self.proxy_manager.format_proxy_string(proxy_data, "http")
+                            elif isinstance(self.proxy_manager, TMProxyManager):
+                                new_proxy = self.proxy_manager.format_proxy_string(proxy_data, "https")
+                            else:
+                                new_proxy = self.proxy_manager.format_proxy_string(proxy_data)
+                            if new_proxy:
+                                self.proxy = new_proxy
+                                self.log(f"✅ Got new proxy: {new_proxy[:50]}...")
+                                return new_proxy
+                    except Exception as e:
+                        self.log(f"Error getting new proxy: {e}")
+                return None
+            
+            # Try to start browser with new proxy (max 3 attempts)
+            max_attempts = 3
+            for attempt in range(1, max_attempts + 1):
+                try:
+                    self.log(f"🔄 Attempting to start browser (attempt {attempt}/{max_attempts})...")
+                    
+                    # Start browser with new proxy
+                    success, msg = self.browser_manager.start_browser(
+                        self.profile_id, 
+                        proxy=self.proxy, 
+                        cookie=self.cookie, 
+                        window_args=self.window_args,
+                        profile_name=self.profile_name,
+                        proxy_service_config=self.proxy_service_config,
+                        on_proxy_failed=on_proxy_failed
+                    )
+                    
+                    if success:
+                        page = self.browser_manager.pages.get(self.profile_id)
+                        if page:
+                            # Reset counters
+                            self.captcha_count = 0
+                            self.clicks_since_restart = 0
+                            self.last_restart_time = time.time()
+                            self.log("✅ Browser restarted successfully with new IP")
+                            self.status_signal.emit("Browser Open")
+                            return page
+                        else:
+                            self.log("⚠️ Browser started but failed to get page, retrying...")
+                            self.browser_manager.close_browser(self.profile_id)
+                            self.interruptible_sleep(1)
+                            continue
+                    else:
+                        self.log(f"⚠️ Failed to start browser (attempt {attempt}/{max_attempts}): {msg}")
+                        if attempt < max_attempts:
+                            # Try to get another proxy
+                            if self.proxy_manager:
+                                try:
+                                    self.log("🔄 Trying to get another proxy...")
+                                    proxy_data = self.proxy_manager.get_new_proxy()
+                                    if proxy_data:
+                                        from core.proxy_manager import KiotProxyManager, TMProxyManager
+                                        if isinstance(self.proxy_manager, KiotProxyManager):
+                                            self.proxy = self.proxy_manager.format_proxy_string(proxy_data, "http")
+                                        elif isinstance(self.proxy_manager, TMProxyManager):
+                                            self.proxy = self.proxy_manager.format_proxy_string(proxy_data, "https")
+                                        else:
+                                            self.proxy = self.proxy_manager.format_proxy_string(proxy_data)
+                                        self.log(f"✅ Got another proxy: {self.proxy[:50]}...")
+                                        self.interruptible_sleep(1)
+                                        continue
+                                except Exception as e:
+                                    self.log(f"Error getting another proxy: {e}")
+                            
+                            self.interruptible_sleep(2)
+                            continue
+                except Exception as e:
+                    self.log(f"⚠️ Exception during browser start (attempt {attempt}/{max_attempts}): {e}")
+                    if attempt < max_attempts:
+                        self.interruptible_sleep(2)
+                        continue
+            
+            # If all attempts failed, try to start without proxy as fallback
+            self.log("⚠️ All attempts failed. Trying to start browser without proxy as fallback...")
+            try:
+                self.proxy = None  # Try without proxy
+                success, msg = self.browser_manager.start_browser(
+                    self.profile_id, 
+                    proxy=None, 
+                    cookie=self.cookie, 
+                    window_args=self.window_args,
+                    profile_name=self.profile_name,
+                    proxy_service_config=self.proxy_service_config,
+                    on_proxy_failed=None
+                )
+                
+                if success:
+                    page = self.browser_manager.pages.get(self.profile_id)
+                    if page:
+                        self.log("✅ Browser started without proxy (fallback)")
+                        self.status_signal.emit("Browser Open")
+                        return page
+            except Exception as e:
+                self.log(f"⚠️ Fallback also failed: {e}")
+            
+            # Last resort: try with old proxy
+            if old_proxy:
+                self.log(f"⚠️ Trying to start browser with old proxy as last resort...")
+                try:
+                    self.proxy = old_proxy
+                    success, msg = self.browser_manager.start_browser(
+                        self.profile_id, 
+                        proxy=old_proxy, 
+                        cookie=self.cookie, 
+                        window_args=self.window_args,
+                        profile_name=self.profile_name,
+                        proxy_service_config=self.proxy_service_config,
+                        on_proxy_failed=None
+                    )
+                    
+                    if success:
+                        page = self.browser_manager.pages.get(self.profile_id)
+                        if page:
+                            self.log("✅ Browser started with old proxy (last resort)")
+                            self.status_signal.emit("Browser Open")
+                            return page
+                except Exception as e:
+                    self.log(f"⚠️ Last resort also failed: {e}")
+            
+            self.log("❌ Failed to restart browser after all attempts")
+            return None
+            
+        except Exception as e:
+            self.log(f"❌ Error restarting browser: {e}")
+            # Try to start browser anyway as last resort
+            try:
+                self.log("🔄 Attempting emergency browser restart...")
+                success, msg = self.browser_manager.start_browser(
+                    self.profile_id, 
+                    proxy=old_proxy if old_proxy else None, 
+                    cookie=self.cookie, 
+                    window_args=self.window_args,
+                    profile_name=self.profile_name,
+                    proxy_service_config=self.proxy_service_config,
+                    on_proxy_failed=None
+                )
+                if success:
+                    page = self.browser_manager.pages.get(self.profile_id)
+                    if page:
+                        self.log("✅ Emergency restart successful")
+                        self.status_signal.emit("Browser Open")
+                        return page
+            except:
+                pass
+            return None
         
     def interruptible_sleep(self, seconds):
         start = time.time()
@@ -231,15 +425,49 @@ class ClickAdsWorker(QThread):
                 except Exception as e:
                     self.log(f"Could not clear data: {e}")
                 
-                # 1. Open Google
-                try:
-                    if not self.is_page_valid(page):
-                        break
-                    page.goto("https://www.google.com")
-                    self.interruptible_sleep(random.uniform(2, 4))
-                except Exception as e:
-                    self.log(f"Error opening Google: {e}")
-                    break
+                # 1. Open Google (with retry on proxy errors)
+                google_opened = False
+                retry_count = 0
+                while retry_count < self.max_retry_on_error and not google_opened and self.is_running:
+                    try:
+                        if not self.is_page_valid(page):
+                            break
+                        page.goto("https://www.google.com", timeout=30000)
+                        self.interruptible_sleep(random.uniform(2, 4))
+                        google_opened = True
+                    except Exception as e:
+                        error_msg = str(e).lower()
+                        retry_count += 1
+                        
+                        # Check if it's a proxy authentication error
+                        if "err_invalid_auth_credentials" in error_msg or "authentication" in error_msg or "proxy" in error_msg:
+                            self.log(f"⚠️ Proxy authentication error (attempt {retry_count}/{self.max_retry_on_error}): {e}")
+                            
+                            # Auto rotate IP if enabled
+                            if self.auto_rotate_on_proxy_error and self.proxy_manager and retry_count < self.max_retry_on_error:
+                                self.log("🔄 Attempting to get new proxy due to authentication error...")
+                                new_page = self._restart_browser_with_new_ip()
+                                if new_page:
+                                    page = new_page
+                                    self.log("✅ Browser restarted with new IP, retrying...")
+                                    continue
+                                else:
+                                    self.log("❌ Failed to restart with new IP")
+                            
+                            if retry_count >= self.max_retry_on_error:
+                                self.log(f"❌ Max retries reached for proxy error. Skipping this search.")
+                                break
+                            else:
+                                self.log(f"⏳ Retrying in 2 seconds...")
+                                self.interruptible_sleep(2)
+                        else:
+                            # Other errors - log and break
+                            self.log(f"Error opening Google: {e}")
+                            break
+                
+                if not google_opened:
+                    self.log("❌ Failed to open Google after retries. Moving to next search.")
+                    continue
                 
                 # 2. Search
                 try:
@@ -277,15 +505,37 @@ class ClickAdsWorker(QThread):
                 # Check for CAPTCHA after search
                 try:
                     if self.detect_recaptcha(page):
-                        self.log("⚠️ Google CAPTCHA detected after search!")
+                        self.captcha_count += 1
+                        self.log(f"⚠️ Google CAPTCHA detected after search! (Count: {self.captcha_count}/{self.max_captcha_before_restart})")
+                        
+                        # If too many CAPTCHAs, restart with new IP
+                        if self.captcha_count >= self.max_captcha_before_restart:
+                            self.log(f"🔄 Too many CAPTCHAs ({self.captcha_count}). Restarting with new IP...")
+                            if self.proxy_manager:
+                                new_page = self._restart_browser_with_new_ip()
+                                if new_page:
+                                    page = new_page
+                                    continue
+                                else:
+                                    self.log("❌ Failed to restart browser. Stopping.")
+                                    break
+                            else:
+                                self.log("⚠️ No proxy manager configured. Cannot rotate IP.")
+                        
                         solved = self.solve_recaptcha_with_capsolver(page)
                         if solved:
                             self.log("✅ CAPTCHA bypassed successfully!")
+                            # Reset CAPTCHA count on success
+                            self.captcha_count = 0
                             # Wait longer for results to load after bypass
                             self.interruptible_sleep(random.uniform(8, 12))
                         else:
                             self.log("❌ Failed to bypass CAPTCHA. Skipping this search...")
                             continue
+                    else:
+                        # Reset CAPTCHA count if no CAPTCHA detected
+                        if self.captcha_count > 0:
+                            self.captcha_count = 0
                 except Exception as e:
                     if "closed" in str(e).lower() or "target" in str(e).lower():
                         self.log("Browser/page closed during CAPTCHA check. Stopping.")
@@ -373,13 +623,39 @@ class ClickAdsWorker(QThread):
                                 except:
                                     pass
                                 
-                                valid_link.click()
-                                clicks_made += 1
+                                # Human-like click
+                                if self._human_like_click(page, valid_link, "ad_link"):
+                                    clicks_made += 1
+                                else:
+                                    # Fallback to simple click
+                                    try:
+                                        valid_link.click(timeout=5000)
+                                        clicks_made += 1
+                                    except:
+                                        pass
                                 clicked_domains.append(matched_domain)
-                                self.log(f"Clicked ad for {matched_domain} ({clicks_made}/{max_clicks_per_search})")
+                                self.clicks_since_restart += 1
+                                self.log(f"Clicked ad for {matched_domain} ({clicks_made}/{max_clicks_per_search}) [Total clicks: {self.clicks_since_restart}]")
                                 
                                 # Track ad click for history
                                 self.click_tracked.emit(self.profile_id, matched_domain)
+                                
+                                # Check if we should restart after many clicks
+                                if self.clicks_since_restart >= self.max_clicks_before_restart:
+                                    time_since_restart = time.time() - self.last_restart_time
+                                    if time_since_restart >= self.min_restart_interval:
+                                        self.log(f"🔄 Reached {self.clicks_since_restart} clicks. Restarting with new IP for better performance...")
+                                        if self.proxy_manager:
+                                            new_page = self._restart_browser_with_new_ip()
+                                            if new_page:
+                                                page = new_page
+                                                # Break out of ad loop and continue to next search
+                                                clicks_made = max_clicks_per_search  # Force exit loop
+                                                break
+                                            else:
+                                                self.log("❌ Failed to restart browser. Stopping.")
+                                                clicks_made = max_clicks_per_search
+                                                break
                                 
                                 self.interruptible_sleep(random.uniform(2, 4))
                                 
@@ -403,6 +679,19 @@ class ClickAdsWorker(QThread):
                     self.log(f"Clicked {clicks_made} different domain(s): {', '.join(clicked_domains)}")
                     self.status_signal.emit("Browsing Site...")
                     self.perform_random_scrolls_and_clicks(page)
+                    
+                    # Check if we should restart after browsing
+                    if self.clicks_since_restart >= self.max_clicks_before_restart:
+                        time_since_restart = time.time() - self.last_restart_time
+                        if time_since_restart >= self.min_restart_interval:
+                            self.log(f"🔄 Reached {self.clicks_since_restart} clicks. Restarting with new IP...")
+                            if self.proxy_manager:
+                                new_page = self._restart_browser_with_new_ip()
+                                if new_page:
+                                    page = new_page
+                                else:
+                                    self.log("❌ Failed to restart browser. Stopping.")
+                                    break
                 else:
                     self.log("No matching ads found for this keyword, moving to next search.")
                     self.interruptible_sleep(random.uniform(3, 5))
@@ -767,22 +1056,126 @@ class ClickAdsWorker(QThread):
                         href = target.get_attribute("href")
                         self.log(f"Clicking safe internal link: {href[:60] if href else 'unknown'}...")
                         
+                        # Get current URL before clicking
+                        current_url_before = page.url
+                        navigation_happened = False
+                        
                         try:
-                            # Use timeout to avoid hanging
-                            target.click(timeout=5000)
-                        except:
-                            # Fallback to JS click using locator's evaluate method
+                            # Method 1: Try Playwright's click() with navigation wait (most reliable)
                             try:
-                                target.evaluate("el => { if (el && el.href) el.click(); }")
-                            except:
+                                with page.expect_navigation(timeout=8000, wait_until="domcontentloaded"):
+                                    target.click(timeout=5000)
+                                navigation_happened = True
+                                self.log(f"✅ Navigation successful to: {page.url[:80]}...")
+                            except PlaywrightTimeoutError:
+                                # Navigation timeout - try other methods
                                 pass
+                            
+                            # Method 2: If navigation didn't happen, try clicking with force
+                            if not navigation_happened:
+                                try:
+                                    # Force click (bypass actionability checks)
+                                    with page.expect_navigation(timeout=8000, wait_until="domcontentloaded"):
+                                        target.click(timeout=5000, force=True)
+                                    navigation_happened = True
+                                    self.log(f"✅ Navigation successful (force click) to: {page.url[:80]}...")
+                                except:
+                                    pass
+                            
+                            # Method 3: Try JavaScript click on the actual <a> element
+                            if not navigation_happened:
+                                try:
+                                    # Get the actual href value first
+                                    actual_href = target.evaluate("el => el.href")
+                                    
+                                    # Click using JavaScript - this bypasses some event handlers
+                                    with page.expect_navigation(timeout=8000, wait_until="domcontentloaded"):
+                                        target.evaluate("""
+                                            (el) => {
+                                                // Remove target="_blank" temporarily to open in same tab
+                                                var oldTarget = el.target;
+                                                if (el.target === '_blank') {
+                                                    el.target = '_self';
+                                                }
+                                                
+                                                // Create and dispatch click event
+                                                var clickEvent = new MouseEvent('click', {
+                                                    bubbles: true,
+                                                    cancelable: true,
+                                                    view: window,
+                                                    button: 0
+                                                });
+                                                
+                                                // Try multiple methods
+                                                if (el.onclick) {
+                                                    el.onclick(clickEvent);
+                                                }
+                                                
+                                                el.dispatchEvent(clickEvent);
+                                                
+                                                // Also try native click
+                                                el.click();
+                                                
+                                                // Restore target if needed
+                                                if (oldTarget === '_blank') {
+                                                    el.target = oldTarget;
+                                                }
+                                            }
+                                        """)
+                                    navigation_happened = True
+                                    self.log(f"✅ Navigation successful (JS click) to: {page.url[:80]}...")
+                                except:
+                                    pass
+                            
+                            # Method 4: Last resort - navigate directly using href
+                            if not navigation_happened and href:
+                                try:
+                                    # Get full URL
+                                    actual_href = target.evaluate("el => el.href") if not href.startswith('http') else href
+                                    
+                                    # Resolve relative URLs
+                                    if actual_href.startswith('/'):
+                                        parsed = urlparse(current_url_before)
+                                        full_url = f"{parsed.scheme}://{parsed.netloc}{actual_href}"
+                                    elif not actual_href.startswith('http'):
+                                        parsed = urlparse(current_url_before)
+                                        # Get current path and resolve relative
+                                        current_path = parsed.path.rstrip('/')
+                                        if current_path:
+                                            full_url = f"{parsed.scheme}://{parsed.netloc}{current_path}/{actual_href}"
+                                        else:
+                                            full_url = f"{parsed.scheme}://{parsed.netloc}/{actual_href}"
+                                    else:
+                                        full_url = actual_href
+                                    
+                                    # Navigate directly
+                                    page.goto(full_url, wait_until="domcontentloaded", timeout=10000)
+                                    navigation_happened = True
+                                    self.log(f"✅ Navigated directly to: {page.url[:80]}...")
+                                except Exception as nav_error:
+                                    self.log(f"⚠️ Direct navigation failed: {nav_error}")
+                                    
+                        except Exception as e:
+                            error_msg = str(e).lower()
+                            if "closed" in error_msg or "target" in error_msg:
+                                raise
+                            self.log(f"⚠️ Click error: {e}")
                         
                         # Wait after click for page to load
-                        elapsed = time.time() - start_time
-                        remaining = self.scroll_duration - elapsed
-                        if remaining > 0:
-                            sleep_time = min(random.uniform(2, 6), remaining)
-                            self.interruptible_sleep(sleep_time)
+                        if navigation_happened:
+                            elapsed = time.time() - start_time
+                            remaining = self.scroll_duration - elapsed
+                            if remaining > 0:
+                                sleep_time = min(random.uniform(2, 6), remaining)
+                                self.interruptible_sleep(sleep_time)
+                        else:
+                            # If no navigation happened, log warning and wait shorter time
+                            self.log(f"⚠️ Click executed but page didn't navigate. Link: {href[:60]}...")
+                            elapsed = time.time() - start_time
+                            remaining = self.scroll_duration - elapsed
+                            if remaining > 0:
+                                sleep_time = min(random.uniform(0.5, 1.5), remaining)
+                                self.interruptible_sleep(sleep_time)
                 except Exception as e:
                     error_msg = str(e).lower()
                     if "closed" in error_msg or "target" in error_msg:
@@ -794,6 +1187,114 @@ class ClickAdsWorker(QThread):
         total_time = time.time() - start_time
         self.log(f"Browsing completed: {scroll_count} scrolls in {total_time:.1f}s")
 
+
+    def _human_like_click(self, page, element, element_type="link"):
+        """
+        Perform a human-like mouse click on an element.
+        Includes mouse movement, hover, and natural click timing.
+        
+        Args:
+            page: Playwright page object
+            element: Playwright locator for the element to click
+            element_type: Type of element (for logging)
+            
+        Returns:
+            bool: True if click was successful
+        """
+        try:
+            # Check if element is visible
+            if not element.is_visible():
+                return False
+            
+            # Get bounding box of element
+            box = element.bounding_box()
+            if not box:
+                # Fallback to simple click if bounding box not available
+                element.click(timeout=5000)
+                return True
+            
+            # Calculate center point of element
+            center_x = box['x'] + box['width'] / 2
+            center_y = box['y'] + box['height'] / 2
+            
+            # Add small random offset to center (humans don't click exactly center)
+            # Offset range: -5 to +5 pixels
+            offset_x = random.uniform(-5, 5)
+            offset_y = random.uniform(-5, 5)
+            target_x = center_x + offset_x
+            target_y = center_y + offset_y
+            
+            # Get current mouse position (or use a random starting point)
+            # Start from a random position near the element or from current viewport
+            viewport = page.viewport_size
+            if viewport:
+                start_x = random.uniform(0, viewport['width'] * 0.3)  # Start from left side
+                start_y = random.uniform(0, viewport['height'] * 0.3)  # Start from top
+            else:
+                start_x = target_x - random.uniform(50, 150)
+                start_y = target_y - random.uniform(50, 150)
+            
+            # Move mouse in a curved path (more human-like than straight line)
+            # Use Bezier curve approximation with intermediate points
+            steps = random.randint(3, 6)  # Number of intermediate points
+            
+            for i in range(steps + 1):
+                if not self.is_running:
+                    return False
+                
+                # Calculate position along curve (ease-in-out)
+                t = i / steps
+                # Ease-in-out cubic function
+                eased_t = t * t * (3 - 2 * t)
+                
+                # Add some randomness to the curve
+                curve_offset_x = random.uniform(-10, 10) * (1 - abs(t - 0.5) * 2)
+                curve_offset_y = random.uniform(-10, 10) * (1 - abs(t - 0.5) * 2)
+                
+                # Calculate intermediate position
+                current_x = start_x + (target_x - start_x) * eased_t + curve_offset_x
+                current_y = start_y + (target_y - start_y) * eased_t + curve_offset_y
+                
+                # Move mouse to intermediate position
+                page.mouse.move(current_x, current_y)
+                
+                # Small delay between movements (10-30ms)
+                time.sleep(random.uniform(0.01, 0.03))
+            
+            # Final adjustment to exact target (small random movement)
+            final_offset_x = random.uniform(-2, 2)
+            final_offset_y = random.uniform(-2, 2)
+            page.mouse.move(target_x + final_offset_x, target_y + final_offset_y)
+            
+            # Hover for a moment (humans pause before clicking)
+            hover_time = random.uniform(0.1, 0.3)
+            time.sleep(hover_time)
+            
+            # Small random movement while hovering (micro-movements)
+            if random.random() < 0.3:  # 30% chance
+                micro_x = target_x + random.uniform(-2, 2)
+                micro_y = target_y + random.uniform(-2, 2)
+                page.mouse.move(micro_x, micro_y)
+                time.sleep(random.uniform(0.05, 0.15))
+            
+            # Click with natural timing
+            # Use mouse.click() instead of element.click() for more control
+            page.mouse.click(target_x, target_y, delay=random.randint(50, 150))
+            
+            return True
+            
+        except Exception as e:
+            # Fallback to simple click if human-like click fails
+            try:
+                element.click(timeout=5000)
+                return True
+            except:
+                # Last resort: try JS click
+                try:
+                    element.evaluate("el => { if (el) el.click(); }")
+                    return True
+                except:
+                    return False
 
     def detect_recaptcha(self, page):
         """
