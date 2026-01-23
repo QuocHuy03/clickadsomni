@@ -29,11 +29,8 @@ class MainWindow(QMainWindow):
         self.click_ads_settings = data.get("click_ads_settings", {
             "device_type": "PC", 
             "scroll_duration": 10,
-            "max_captcha_before_restart": 3,
-            "max_clicks_before_restart": 20,
-            "min_restart_interval": 300,  # 5 minutes in seconds
-            "max_retry_on_error": 3,  # Max retries when encountering proxy/network errors
-            "auto_rotate_on_proxy_error": True  # Auto rotate IP when proxy error occurs
+            "restart_mode": "After list complete / Sau khi hết list",
+            "restart_interval_minutes": 60
         })
         
         self.ui_lang = data.get("ui_lang", "English")
@@ -154,67 +151,55 @@ class MainWindow(QMainWindow):
         row1_layout.addStretch()
         click_settings_layout.addLayout(row1_layout)
         
-        # Second row: IP Rotation Settings
-        ip_rotation_label = QLabel("IP Rotation Settings (Auto Restart):")
-        ip_rotation_label.setStyleSheet("font-weight: bold; margin-top: 10px;")
-        click_settings_layout.addWidget(ip_rotation_label)
+        # Auto Restart Settings
+        auto_restart_label = QLabel("Auto Restart Settings / Cài Đặt Tự Động Chạy Lại:")
+        auto_restart_label.setStyleSheet("font-weight: bold; margin-top: 10px;")
+        click_settings_layout.addWidget(auto_restart_label)
         
-        row2_layout = QHBoxLayout()
-        self.captcha_restart_label = QLabel("Max CAPTCHAs before restart:")
-        row2_layout.addWidget(self.captcha_restart_label)
-        self.captcha_restart_spin = QSpinBox()
-        self.captcha_restart_spin.setRange(1, 10)
-        self.captcha_restart_spin.setValue(self.click_ads_settings.get("max_captcha_before_restart", 3))
-        self.captcha_restart_spin.setToolTip("Restart browser with new IP after this many consecutive CAPTCHAs")
-        row2_layout.addWidget(self.captcha_restart_spin)
-        row2_layout.addStretch()
-        click_settings_layout.addLayout(row2_layout)
+        # Restart mode: After list complete or by time
+        restart_mode_layout = QHBoxLayout()
+        self.restart_mode_label = QLabel("Restart Mode / Chế Độ:")
+        restart_mode_layout.addWidget(self.restart_mode_label)
+        self.restart_mode_combo = QComboBox()
+        self.restart_mode_combo.addItems(["After list complete / Sau khi hết list", "By time / Theo thời gian"])
+        restart_mode = self.click_ads_settings.get("restart_mode", "After list complete / Sau khi hết list")
+        if restart_mode in ["After list complete / Sau khi hết list", "after_list"]:
+            self.restart_mode_combo.setCurrentIndex(0)
+        else:
+            self.restart_mode_combo.setCurrentIndex(1)
+        restart_mode_layout.addWidget(self.restart_mode_combo)
+        restart_mode_layout.addStretch()
+        click_settings_layout.addLayout(restart_mode_layout)
         
-        row3_layout = QHBoxLayout()
-        self.clicks_restart_label = QLabel("Max clicks before restart:")
-        row3_layout.addWidget(self.clicks_restart_label)
-        self.clicks_restart_spin = QSpinBox()
-        self.clicks_restart_spin.setRange(5, 100)
-        self.clicks_restart_spin.setValue(self.click_ads_settings.get("max_clicks_before_restart", 20))
-        self.clicks_restart_spin.setToolTip("Restart browser with new IP after this many ad clicks")
-        row3_layout.addWidget(self.clicks_restart_spin)
-        row3_layout.addStretch()
-        click_settings_layout.addLayout(row3_layout)
+        # Restart interval (for time-based restart only)
+        restart_interval_layout = QHBoxLayout()
+        self.restart_interval_label = QLabel("Restart Interval (minutes) / Khoảng thời gian (phút):")
+        restart_interval_layout.addWidget(self.restart_interval_label)
+        self.restart_interval_spin = QSpinBox()
+        self.restart_interval_spin.setRange(5, 60)  # 5 minutes to 60 minutes
+        self.restart_interval_spin.setValue(self.click_ads_settings.get("restart_interval_minutes", 60))
+        self.restart_interval_spin.setToolTip("Restart after this many minutes / Chạy lại sau số phút này")
+        restart_interval_layout.addWidget(self.restart_interval_spin)
+        restart_interval_layout.addStretch()
+        click_settings_layout.addLayout(restart_interval_layout)
         
-        row4_layout = QHBoxLayout()
-        self.min_interval_label = QLabel("Min restart interval (minutes):")
-        row4_layout.addWidget(self.min_interval_label)
-        self.min_interval_spin = QSpinBox()
-        self.min_interval_spin.setRange(1, 60)
-        self.min_interval_spin.setValue(self.click_ads_settings.get("min_restart_interval", 300) // 60)  # Convert seconds to minutes
-        self.min_interval_spin.setToolTip("Minimum time (in minutes) between automatic restarts")
-        row4_layout.addWidget(self.min_interval_spin)
-        row4_layout.addStretch()
-        click_settings_layout.addLayout(row4_layout)
+        # Function to show/hide restart interval based on mode
+        def update_restart_interval_visibility():
+            current_mode = self.restart_mode_combo.currentText()
+            if "time" in current_mode.lower() or "thời gian" in current_mode.lower():
+                # Show interval for time-based mode
+                self.restart_interval_label.setVisible(True)
+                self.restart_interval_spin.setVisible(True)
+            else:
+                # Hide interval for "After list complete" mode
+                self.restart_interval_label.setVisible(False)
+                self.restart_interval_spin.setVisible(False)
         
-        # Third section: Error Handling Settings
-        error_handling_label = QLabel("Error Handling Settings:")
-        error_handling_label.setStyleSheet("font-weight: bold; margin-top: 10px;")
-        click_settings_layout.addWidget(error_handling_label)
+        # Connect signal to update visibility when mode changes
+        self.restart_mode_combo.currentTextChanged.connect(update_restart_interval_visibility)
         
-        row5_layout = QHBoxLayout()
-        self.max_retry_label = QLabel("Max retries on proxy/network error:")
-        row5_layout.addWidget(self.max_retry_label)
-        self.max_retry_spin = QSpinBox()
-        self.max_retry_spin.setRange(1, 10)
-        self.max_retry_spin.setValue(self.click_ads_settings.get("max_retry_on_error", 3))
-        self.max_retry_spin.setToolTip("Number of times to retry when encountering proxy authentication or network errors")
-        row5_layout.addWidget(self.max_retry_spin)
-        row5_layout.addStretch()
-        click_settings_layout.addLayout(row5_layout)
-        
-        row6_layout = QHBoxLayout()
-        self.auto_rotate_on_error_checkbox = QCheckBox("Auto rotate IP on proxy error")
-        self.auto_rotate_on_error_checkbox.setChecked(self.click_ads_settings.get("auto_rotate_on_proxy_error", True))
-        self.auto_rotate_on_error_checkbox.setToolTip("Automatically get new IP/proxy when proxy authentication error occurs")
-        row6_layout.addWidget(self.auto_rotate_on_error_checkbox)
-        row6_layout.addStretch()
-        click_settings_layout.addLayout(row6_layout)
+        # Set initial visibility
+        update_restart_interval_visibility()
         
         click_settings_group.setLayout(click_settings_layout)
         click_ads_layout.addWidget(click_settings_group)
@@ -495,11 +480,8 @@ class MainWindow(QMainWindow):
         self.click_ads_data = self.click_ads_input.toPlainText()
         self.click_ads_settings["device_type"] = self.device_type_combo.currentText()
         self.click_ads_settings["scroll_duration"] = self.scroll_duration_spin.value()
-        self.click_ads_settings["max_captcha_before_restart"] = self.captcha_restart_spin.value()
-        self.click_ads_settings["max_clicks_before_restart"] = self.clicks_restart_spin.value()
-        self.click_ads_settings["min_restart_interval"] = self.min_interval_spin.value() * 60  # Convert minutes to seconds
-        self.click_ads_settings["max_retry_on_error"] = self.max_retry_spin.value()
-        self.click_ads_settings["auto_rotate_on_proxy_error"] = self.auto_rotate_on_error_checkbox.isChecked()
+        self.click_ads_settings["restart_mode"] = self.restart_mode_combo.currentText()
+        self.click_ads_settings["restart_interval_minutes"] = self.restart_interval_spin.value()
         self.save_data()
         self.log("Click Ads settings saved.")
 
@@ -733,20 +715,6 @@ class MainWindow(QMainWindow):
         
         update_visibility()
         
-        # Auto Rotate
-        auto_rotate_check = QCheckBox("Auto Rotate IP")
-        auto_rotate_check.setChecked(current_config.get("auto_rotate", False))
-        layout.addWidget(auto_rotate_check)
-        
-        # Rotate Interval
-        interval_layout = QHBoxLayout()
-        interval_layout.addWidget(QLabel("Rotate Interval (minutes):"))
-        interval_spin = QSpinBox()
-        interval_spin.setRange(1, 1440)
-        interval_spin.setValue(current_config.get("rotate_interval", 30))
-        interval_layout.addWidget(interval_spin)
-        layout.addLayout(interval_layout)
-        
         # Buttons
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(dialog.accept)
@@ -757,9 +725,7 @@ class MainWindow(QMainWindow):
             # Save config
             config = {
                 "type": proxy_type_combo.currentText(),
-                "api_key": api_key_input.text(),
-                "auto_rotate": auto_rotate_check.isChecked(),
-                "rotate_interval": interval_spin.value()
+                "api_key": api_key_input.text()
             }
             
             # Add type-specific config
@@ -1162,11 +1128,14 @@ class MainWindow(QMainWindow):
             data_list = self.click_ads_input.toPlainText()
             device_type = self.click_ads_settings.get("device_type", "PC")
             scroll_duration = self.click_ads_settings.get("scroll_duration", 10)
-            max_captcha_before_restart = self.click_ads_settings.get("max_captcha_before_restart", 3)
-            max_clicks_before_restart = self.click_ads_settings.get("max_clicks_before_restart", 20)
-            min_restart_interval = self.click_ads_settings.get("min_restart_interval", 300)
-            max_retry_on_error = self.click_ads_settings.get("max_retry_on_error", 3)
-            auto_rotate_on_proxy_error = self.click_ads_settings.get("auto_rotate_on_proxy_error", True)
+            restart_mode = self.click_ads_settings.get("restart_mode", "After list complete / Sau khi hết list")
+            restart_interval_minutes = self.click_ads_settings.get("restart_interval_minutes", 60)
+            # Keep old params for backward compatibility (set to defaults)
+            max_captcha_before_restart = 999  # Disabled
+            max_clicks_before_restart = 999999  # Disabled
+            min_restart_interval = 0  # Disabled
+            max_retry_on_error = 3  # Keep for error handling
+            auto_rotate_on_proxy_error = False  # Disabled
             
             # Get profile name
             profile_name = self.profile_names.get(str(profile_id), f"Profile {profile_id}")
@@ -1181,9 +1150,7 @@ class MainWindow(QMainWindow):
                     "region": profile_proxy_config.get("region", "random"),
                     "province_id": profile_proxy_config.get("province_id", -1),
                     "location_id": profile_proxy_config.get("location_id", 0),
-                    "isp_id": profile_proxy_config.get("isp_id", 0),
-                    "auto_rotate": profile_proxy_config.get("auto_rotate", False),
-                    "rotate_interval": profile_proxy_config.get("rotate_interval", 30)
+                    "isp_id": profile_proxy_config.get("isp_id", 0)
                 }
             else:
                 proxy_service_config = {
@@ -1192,9 +1159,7 @@ class MainWindow(QMainWindow):
                     "region": self.proxy_region,
                     "province_id": self.proxy_province_id,
                     "location_id": getattr(self, 'proxy_location_id', 0),
-                    "isp_id": getattr(self, 'proxy_isp_id', 0),
-                    "auto_rotate": self.proxy_auto_rotate,
-                    "rotate_interval": self.proxy_rotate_interval
+                    "isp_id": getattr(self, 'proxy_isp_id', 0)
                 }
             
             # Debug: Check API key before passing to worker
@@ -1215,7 +1180,9 @@ class MainWindow(QMainWindow):
                 max_clicks_before_restart=max_clicks_before_restart,
                 min_restart_interval=min_restart_interval,
                 max_retry_on_error=max_retry_on_error,
-                auto_rotate_on_proxy_error=auto_rotate_on_proxy_error
+                auto_rotate_on_proxy_error=auto_rotate_on_proxy_error,
+                restart_mode=restart_mode,
+                restart_interval_minutes=restart_interval_minutes
             )
         else:
             # Start Facebook Comment Worker (Original)
@@ -1263,6 +1230,10 @@ class MainWindow(QMainWindow):
         # Connect click tracking for history
         if hasattr(worker, 'click_tracked'):
             worker.click_tracked.connect(self.track_click)
+        
+        # Connect restart signal - auto restart when needed
+        if hasattr(worker, 'restart_needed'):
+            worker.restart_needed.connect(lambda pid: self.handle_worker_restart(pid))
         
         # Connect finished signal to cleanup
         worker.finished.connect(lambda pid=str(profile_id): self.on_worker_finished(pid))
@@ -1405,9 +1376,12 @@ class MainWindow(QMainWindow):
         data_list = self.click_ads_input.toPlainText()
         device_type = self.click_ads_settings.get("device_type", "PC")
         scroll_duration = self.click_ads_settings.get("scroll_duration", 10)
-        max_captcha_before_restart = self.click_ads_settings.get("max_captcha_before_restart", 3)
-        max_clicks_before_restart = self.click_ads_settings.get("max_clicks_before_restart", 20)
-        min_restart_interval = self.click_ads_settings.get("min_restart_interval", 300)
+        restart_mode = self.click_ads_settings.get("restart_mode", "After list complete / Sau khi hết list")
+        restart_interval_minutes = self.click_ads_settings.get("restart_interval_minutes", 60)
+        # Keep old params for backward compatibility (set to defaults)
+        max_captcha_before_restart = 999  # Disabled
+        max_clicks_before_restart = 999999  # Disabled
+        min_restart_interval = 0  # Disabled
         # Mobile mode is determined by device_type in Click Ads tab
         is_mobile = (device_type == "Mobile")
         
@@ -1436,9 +1410,7 @@ class MainWindow(QMainWindow):
                 "region": self.proxy_region,
                 "province_id": self.proxy_province_id,
                 "location_id": getattr(self, 'proxy_location_id', 0),
-                "isp_id": getattr(self, 'proxy_isp_id', 0),
-                "auto_rotate": self.proxy_auto_rotate,
-                "rotate_interval": self.proxy_rotate_interval
+                "isp_id": getattr(self, 'proxy_isp_id', 0)
             }
         
         # Test proxy connection before starting
@@ -1500,8 +1472,8 @@ class MainWindow(QMainWindow):
                     except:
                         pass
         
-        max_retry_on_error = self.click_ads_settings.get("max_retry_on_error", 3)
-        auto_rotate_on_proxy_error = self.click_ads_settings.get("auto_rotate_on_proxy_error", True)
+        max_retry_on_error = 3  # Keep for error handling
+        auto_rotate_on_proxy_error = False  # Disabled
         
         worker = ClickAdsWorker(
             profile_id=pid_str,
@@ -1518,7 +1490,9 @@ class MainWindow(QMainWindow):
             max_clicks_before_restart=max_clicks_before_restart,
             min_restart_interval=min_restart_interval,
             max_retry_on_error=max_retry_on_error,
-            auto_rotate_on_proxy_error=auto_rotate_on_proxy_error
+            auto_rotate_on_proxy_error=auto_rotate_on_proxy_error,
+            restart_mode=restart_mode,
+            restart_interval_minutes=restart_interval_minutes
         )
 
 
@@ -1529,6 +1503,10 @@ class MainWindow(QMainWindow):
         # Connect click tracking for history
         if hasattr(worker, 'click_tracked'):
             worker.click_tracked.connect(self.track_click)
+        
+        # Connect restart signal - auto restart when needed
+        if hasattr(worker, 'restart_needed'):
+            worker.restart_needed.connect(lambda pid: self.handle_worker_restart(pid))
         
         worker.finished.connect(lambda r=int(profile_id)-1: self.on_worker_finished(r))
         
@@ -1576,6 +1554,14 @@ class MainWindow(QMainWindow):
 
     def on_worker_finished(self, row):
         self.update_status(row, "Stopped")
+    
+    def handle_worker_restart(self, profile_id):
+        """Handle auto restart when worker requests it"""
+        self.log(f"🔄 Auto restart requested for Profile {profile_id}. Restarting...")
+        # Wait a bit before restarting
+        time.sleep(2)
+        # Start worker again (will auto get new IP)
+        self.start_single_worker(int(profile_id))
     def on_schedule_enabled_changed(self):
         self.schedule_enabled = self.schedule_enable_check.isChecked()
         self.save_data()
