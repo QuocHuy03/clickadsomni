@@ -6,8 +6,8 @@
   },
   "count": 3,
   "proxies": {
-    "1": "",
-    "2": "",
+    "1": "tmproxyaIs7z:RpFN6Z0l9V@123.20.102.36:40075",
+    "2": "tmproxyWWS0c:hzJpWRcvS9@116.109.24.185:43961",
     "3": ""
   },
   "cookies": {
@@ -15,32 +15,49 @@
     "2": "",
     "3": ""
   },
-  "proxy_services": {},
+  "proxy_services": {
+    "1": {
+      "type": "TMProxy",
+      "api_key": "e93358e3b014fff00311a2504b7cf06b",
+      "location_id": 9,
+      "location_name": "9. TP Ho Chi Minh (Thread: Very High)",
+      "isp_id": 0,
+      "isp_name": "Random (0)"
+    },
+    "2": {
+      "type": "TMProxy",
+      "api_key": "e05929a5ee9c1dbe06849150cbd82128",
+      "location_id": 9,
+      "location_name": "9. TP Ho Chi Minh (Thread: Very High)",
+      "isp_id": 0,
+      "isp_name": "Random (0)"
+    }
+  },
   "ui_lang": "English",
   "name_lang": "English",
   "schedule_enabled": false,
   "schedule_time": "09:00",
   "schedule_daily": true,
   "schedule_last_run": null,
-  "click_ads_data": "xe mitsubishi destinator 7 chỗ|https://www.mitsubishi-motorsdanang.vn\nxe mitsubish đà nẵng|https://www.mitsubishimotors-danang.com.vn",
+  "click_ads_data": "PROFILE_NAME|https://DATA",
   "click_ads_settings": {
-    "device_type": "PC",
+    "device_type": "Mobile",
     "scroll_duration": 10,
     "max_captcha_before_restart": 3,
     "max_clicks_before_restart": 20,
     "min_restart_interval": 300,
     "max_retry_on_error": 3,
     "auto_rotate_on_proxy_error": true,
-    "restart_mode": "By time / Theo thời gian",
+    "restart_mode": "After list complete / Sau khi hết list",
     "restart_interval_minutes": 5
   },
+  "google_sheet_id": "1w6M08mavMN8jTzr4J12lnmcTxXgAkQCNdfTUmEh6Vn0",
+  "google_worksheet_name": "KEY!A1:B100",
   "capsolver_api_key": "CAP-5016D3D16B9EA5B0FAD875B86AFE89A8A9F875D0CA1F378848BB392E1D0E6CBA",
   "proxy_service_type": "KiotProxy",
   "proxy_api_key": "K00e86c5298ae46b29c975fb991d5839c",
-  "proxy_region": "random",
-  "proxy_province_id": -1,
-  "proxy_auto_rotate": true,
-  "proxy_rotate_interval": 30,
+  "proxy_location_id": 0,
+  "proxy_isp_id": 0,
   "settings": {
     "width": 500,
     "height": 600,

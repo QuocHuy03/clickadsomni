@@ -5,8 +5,8 @@
       "last_time": "2026-01-22 09:23:45"
     },
     "https://dietcontrungvietnhat.com": {
-      "count": 3,
-      "last_time": "2026-01-22 10:00:55"
+      "count": 6,
+      "last_time": "2026-01-24 10:05:48"
     },
     "https://www.mitsubishimotors-danang.com.vn": {
       "count": 1,
@@ -15,6 +15,10 @@
     "https://www.mitsubishi-motorsdanang.vn": {
       "count": 2,
       "last_time": "2026-01-23 07:57:51"
+    },
+    "kiemsoatcontrungchaua.com": {
+      "count": 2,
+      "last_time": "2026-01-24 10:11:12"
     }
   },
   "3": {
@@ -31,6 +35,14 @@
     "https://www.mitsubishimotors-danang.com.vn": {
       "count": 1,
       "last_time": "2026-01-23 07:35:35"
+    },
+    "https://dietcontrungvietnhat.com": {
+      "count": 2,
+      "last_time": "2026-01-24 10:08:14"
+    },
+    "kiemsoatcontrungchaua.com": {
+      "count": 6,
+      "last_time": "2026-01-24 10:12:15"
     }
   }
 }

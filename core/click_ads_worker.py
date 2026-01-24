@@ -211,7 +211,19 @@ class ClickAdsWorker(QThread):
                 continue
             
             else:
-                self.log(f"Lỗi từ TMProxy (Code {code}): {message}")
+                # Lỗi nghiêm trọng - dừng worker ngay
+                error_msg = f"Lỗi từ TMProxy (Code {code}): {message}"
+                self.log(f"❌ {error_msg}")
+                
+                # Nếu là lỗi gói hết hạn hoặc lỗi nghiêm trọng, dừng worker
+                if code == 6 or "hết hạn" in message.lower() or "expired" in message.lower():
+                    self.log("❌ Gói proxy đã hết hạn. Dừng worker.")
+                    self.status_signal.emit("Error: Proxy expired")
+                    self.stop()
+                    return None
+                
+                # Các lỗi khác - trả về proxy cũ nhưng log cảnh báo
+                self.log(f"⚠️ Cảnh báo: {error_msg}. Tiếp tục với proxy hiện tại.")
                 return self.proxy 
         
         return None
@@ -232,6 +244,10 @@ class ClickAdsWorker(QThread):
                 new_proxy = self._get_valid_proxy()
                 if new_proxy:
                     self.proxy = new_proxy
+                elif new_proxy is None:
+                    # None có nghĩa là đã dừng worker (lỗi nghiêm trọng)
+                    self.log("❌ Không thể lấy proxy. Worker đã dừng.")
+                    return
                 else:
                     self.log("⚠️ Không lấy được proxy, sẽ chạy với IP hiện có hoặc không proxy.")
 
@@ -266,6 +282,8 @@ class ClickAdsWorker(QThread):
                 page.goto("https://time.gologin.com/")
                 self.interruptible_sleep(5) # Wait for user to see IP
             except Exception as e:
+                if self._handle_proxy_error(e, "khi check IP"):
+                    return  # Đã dừng worker
                 self.log(f"IP Check failed: {e}")
             # ----------------
             
@@ -358,10 +376,12 @@ class ClickAdsWorker(QThread):
                     if not self.is_page_valid(page):
                         break
                 
-                # 1. Open Google (with retry on proxy errors)
+                # 1. Open Google (retry 1 lần nếu lỗi proxy, sau đó dừng)
                 google_opened = False
                 retry_count = 0
-                while retry_count < self.max_retry_on_error and not google_opened and self.is_running:
+                max_retry = 1  # Chỉ retry 1 lần cho lỗi proxy
+                
+                while retry_count <= max_retry and not google_opened and self.is_running:
                     try:
                         if not self.is_page_valid(page):
                             break
@@ -372,39 +392,34 @@ class ClickAdsWorker(QThread):
                         error_msg = str(e).lower()
                         retry_count += 1
                         
-                        # Check if it's a proxy authentication error
-                        if "err_invalid_auth_credentials" in error_msg or "authentication" in error_msg or "proxy" in error_msg:
-                            self.log(f"⚠️ Proxy authentication error (attempt {retry_count}/{self.max_retry_on_error}): {e}")
-                            
-                            # Auto rotate IP if enabled
-                            if self.auto_rotate_on_proxy_error and self.proxy_manager and retry_count < self.max_retry_on_error:
-                                self.log("🔄 Attempting to get new proxy due to authentication error...")
-                                new_page = self._restart_browser_with_new_ip()
-                                if new_page:
-                                    page = new_page
-                                    self.log("✅ Browser restarted with new IP, retrying...")
-                                    continue
-                                else:
-                                    self.log("❌ Failed to restart with new IP")
-                            
-                            if retry_count >= self.max_retry_on_error:
-                                self.log(f"❌ Max retries reached for proxy error. Skipping this search.")
-                                break
-                            else:
-                                self.log(f"⏳ Retrying in 2 seconds...")
+                        # Check if it's a proxy-related error
+                        is_proxy_error = ("err_invalid_auth_credentials" in error_msg or 
+                                        "authentication" in error_msg or 
+                                        "proxy" in error_msg or 
+                                        "net::err" in error_msg)
+                        
+                        if is_proxy_error:
+                            if retry_count <= max_retry:
+                                self.log(f"⚠️ Lỗi proxy (lần thử {retry_count}/{max_retry + 1}): {e}")
+                                self.log("⏳ Retry 1 lần...")
                                 self.interruptible_sleep(2)
+                                continue
+                            else:
+                                # Đã retry 1 lần rồi, dừng ngay và tắt Chrome
+                                self._handle_proxy_error(e, f"sau {max_retry + 1} lần thử")
+                                return
                         else:
                             # Check if browser is closed
                             if "closed" in error_msg or "target" in error_msg:
                                 if not self.is_page_valid(page):
                                     self.log("Browser was closed. Stopping worker.")
                                     return
-                            # Other errors - log and break
+                            # Other errors - log and break (không retry)
                             self.log(f"Error opening Google: {e}")
                             break
                 
                 if not google_opened:
-                    self.log("❌ Failed to open Google after retries. Moving to next search.")
+                    self.log("❌ Failed to open Google. Moving to next search.")
                     continue
                 
                 # 2. Search
@@ -443,6 +458,8 @@ class ClickAdsWorker(QThread):
                         continue
                         
                 except Exception as e:
+                    if self._handle_proxy_error(e, "khi search"):
+                        return  # Đã dừng worker
                     if "closed" in str(e).lower() or "target" in str(e).lower():
                         self.log("Browser/page closed during search. Stopping.")
                         break
@@ -488,6 +505,8 @@ class ClickAdsWorker(QThread):
                         if self.captcha_count > 0:
                             self.captcha_count = 0
                 except Exception as e:
+                    if self._handle_proxy_error(e, "khi check CAPTCHA"):
+                        return  # Đã dừng worker
                     if "closed" in str(e).lower() or "target" in str(e).lower():
                         self.log("Browser/page closed during CAPTCHA check. Stopping.")
                         break
@@ -597,6 +616,8 @@ class ClickAdsWorker(QThread):
                                     self.interruptible_sleep(random.uniform(2, 4))
                                     
                             except Exception as e:
+                                if self._handle_proxy_error(e, "khi check ads"):
+                                    return  # Đã dừng worker
                                 error_msg = str(e).lower()
                                 if "closed" in error_msg or "target" in error_msg:
                                     self.log("Browser/page closed during ad check. Stopping.")
@@ -700,6 +721,8 @@ class ClickAdsWorker(QThread):
                                     self.interruptible_sleep(random.uniform(2, 4))
                                     
                             except Exception as e:
+                                if self._handle_proxy_error(e, "khi check ads (mobile)"):
+                                    return  # Đã dừng worker
                                 error_msg = str(e).lower()
                                 if "closed" in error_msg or "target" in error_msg:
                                     self.log("Browser/page closed during ad check. Stopping.")
@@ -708,6 +731,8 @@ class ClickAdsWorker(QThread):
                                 continue
                             
                 except Exception as e:
+                    if self._handle_proxy_error(e, "khi scan ads"):
+                        return  # Đã dừng worker
                     error_msg = str(e).lower()
                     if "closed" in error_msg or "target" in error_msg:
                         self.log("Browser/page closed during ad scan. Stopping.")
@@ -742,10 +767,17 @@ class ClickAdsWorker(QThread):
                     self.interruptible_sleep(random.uniform(3, 5))
 
         except Exception as e:
-            self.log(f"Worker Error: {e}")
-            self.status_signal.emit("Error")
+            # Kiểm tra nếu là lỗi proxy
+            if not self._handle_proxy_error(e, "trong worker"):
+                # Không phải lỗi proxy, log bình thường
+                self.log(f"Worker Error: {e}")
+                self.status_signal.emit("Error")
         finally:
-            self.browser_manager.close_browser(self.profile_id)
+            # Luôn đảm bảo tắt Chrome khi dừng
+            try:
+                self.browser_manager.close_browser(self.profile_id)
+            except:
+                pass
             self.status_signal.emit("Stopped")
             self.action_signal.emit("Stopped")
 
@@ -1219,9 +1251,13 @@ class ClickAdsWorker(QThread):
                                     navigation_happened = True
                                     self.log(f"✅ Navigated directly to: {page.url[:80]}...")
                                 except Exception as nav_error:
+                                    if self._handle_proxy_error(nav_error, "khi navigate"):
+                                        return  # Đã dừng worker
                                     self.log(f"⚠️ Direct navigation failed: {nav_error}")
                                     
                         except Exception as e:
+                            if self._handle_proxy_error(e, "khi click"):
+                                return  # Đã dừng worker
                             error_msg = str(e).lower()
                             if "closed" in error_msg or "target" in error_msg:
                                 raise
@@ -1254,6 +1290,8 @@ class ClickAdsWorker(QThread):
                         if elapsed >= self.scroll_duration:
                             break
                 except Exception as e:
+                    if self._handle_proxy_error(e, "khi scroll/click"):
+                        return  # Đã dừng worker
                     error_msg = str(e).lower()
                     if "closed" in error_msg or "target" in error_msg:
                         self.log("Browser/page closed during click. Stopping scroll.")
@@ -1616,6 +1654,34 @@ class ClickAdsWorker(QThread):
             self.log(f"❌ Error solving CAPTCHA: {e}")
             return False
 
+    def _handle_proxy_error(self, error, context=""):
+        """
+        Xử lý lỗi proxy: kiểm tra nếu là lỗi proxy thì dừng worker và tắt Chrome ngay
+        Returns: True nếu là lỗi proxy (đã dừng), False nếu không phải lỗi proxy
+        """
+        error_msg = str(error).lower()
+        is_proxy_error = ("err_invalid_auth_credentials" in error_msg or 
+                         "authentication" in error_msg or 
+                         "proxy" in error_msg or 
+                         "net::err" in error_msg or
+                         "proxy" in error_msg)
+        
+        if is_proxy_error:
+            self.log(f"❌ Lỗi proxy {context}: {error}")
+            self.log("❌ Dừng worker và tắt Chrome do lỗi proxy.")
+            self.status_signal.emit("Error: Proxy failed")
+            
+            # Tắt Chrome ngay
+            try:
+                self.browser_manager.close_browser(self.profile_id)
+            except:
+                pass
+            
+            # Dừng worker
+            self.stop()
+            return True
+        return False
+    
     def stop(self):
         self.is_running = False
         if self.rotate_timer:
