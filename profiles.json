@@ -39,7 +39,7 @@
   "schedule_time": "09:00",
   "schedule_daily": true,
   "schedule_last_run": null,
-  "click_ads_data": "PROFILE_NAME|https://DATA",
+  "click_ads_data": "PROFILE_NAME|https://❌ 401\nhuydev|https://❌ 401\nChrome 1768981986175|https://❌ 401\nChrome 1768981986176|https://❌ 401\nChrome 1768981986175|https://❌ 401\nChrome 1768981986175|https://❌ 401\nChrome 1768981986172|https://❌ 401",
   "click_ads_settings": {
     "device_type": "Mobile",
     "scroll_duration": 10,
@@ -53,6 +53,8 @@
   },
   "google_sheet_id": "1w6M08mavMN8jTzr4J12lnmcTxXgAkQCNdfTUmEh6Vn0",
   "google_worksheet_name": "KEY!A1:B100",
+  "google_sheets_auto_refresh": true,
+  "google_sheets_refresh_interval": 1,
   "capsolver_api_key": "CAP-5016D3D16B9EA5B0FAD875B86AFE89A8A9F875D0CA1F378848BB392E1D0E6CBA",
   "proxy_service_type": "KiotProxy",
   "proxy_api_key": "K00e86c5298ae46b29c975fb991d5839c",

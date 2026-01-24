@@ -109,9 +109,8 @@ class GoogleSheetsClient:
                 if not keyword or not domain:
                     continue
                 
-                # Ensure domain has http:// or https://
-                if domain and not domain.startswith(('http://', 'https://')):
-                    domain = 'https://' + domain
+                # Không tự động thêm https://, giữ nguyên dữ liệu từ sheet
+                # User có thể tự thêm vào sheet nếu cần
                 
                 pairs.append((keyword, domain))
             

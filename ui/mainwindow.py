@@ -54,6 +54,8 @@ class MainWindow(QMainWindow):
         # Google Sheets settings
         self.google_sheet_id = data.get("google_sheet_id", "")
         self.google_worksheet_name = data.get("google_worksheet_name", "")
+        self.google_sheets_auto_refresh = data.get("google_sheets_auto_refresh", False)
+        self.google_sheets_refresh_interval = data.get("google_sheets_refresh_interval", 5)
 
 
         # Central Widget
@@ -165,6 +167,23 @@ class MainWindow(QMainWindow):
         get_button_layout.addWidget(self.get_sheets_btn)
         get_button_layout.addStretch()
         google_sheets_layout.addLayout(get_button_layout)
+        
+        # Auto-refresh settings
+        auto_refresh_layout = QHBoxLayout()
+        self.auto_refresh_check = QCheckBox("Auto Refresh / Tự Động Cập Nhật")
+        self.auto_refresh_check.setChecked(self.google_sheets_auto_refresh)
+        self.auto_refresh_check.stateChanged.connect(self.on_auto_refresh_changed)
+        auto_refresh_layout.addWidget(self.auto_refresh_check)
+        
+        refresh_interval_label = QLabel("Interval (minutes) / Khoảng thời gian (phút):")
+        auto_refresh_layout.addWidget(refresh_interval_label)
+        self.refresh_interval_spin = QSpinBox()
+        self.refresh_interval_spin.setRange(1, 60)
+        self.refresh_interval_spin.setValue(self.google_sheets_refresh_interval)
+        self.refresh_interval_spin.valueChanged.connect(self.on_refresh_interval_changed)
+        auto_refresh_layout.addWidget(self.refresh_interval_spin)
+        auto_refresh_layout.addStretch()
+        google_sheets_layout.addLayout(auto_refresh_layout)
         
         # Status label
         self.sheets_status_label = QLabel("Ready / Sẵn sàng")
@@ -454,6 +473,13 @@ class MainWindow(QMainWindow):
         self.schedule_timer.timeout.connect(self.check_schedule)
         self.schedule_timer.start(60000)  # Check every minute
         
+        # Initialize Google Sheets Auto-Refresh Timer
+        self.sheets_refresh_timer = QTimer()
+        self.sheets_refresh_timer.timeout.connect(self.auto_refresh_google_sheets)
+        if self.google_sheets_auto_refresh:
+            interval_ms = self.google_sheets_refresh_interval * 60 * 1000  # Convert minutes to milliseconds
+            self.sheets_refresh_timer.start(interval_ms)
+            self.log(f"Auto-refresh Google Sheets enabled: every {self.google_sheets_refresh_interval} minutes")
 
         
         self.update_ui_text()
@@ -508,6 +534,8 @@ class MainWindow(QMainWindow):
                 "click_ads_settings": self.click_ads_settings,
                 "google_sheet_id": getattr(self, 'sheet_id_input', None) and self.sheet_id_input.text() or "",
                 "google_worksheet_name": getattr(self, 'worksheet_name_input', None) and self.worksheet_name_input.text() or "",
+                "google_sheets_auto_refresh": getattr(self, 'auto_refresh_check', None) and self.auto_refresh_check.isChecked() or False,
+                "google_sheets_refresh_interval": getattr(self, 'refresh_interval_spin', None) and self.refresh_interval_spin.value() or 5,
                 "capsolver_api_key": self.capsolver_api_key_input.text(),
                 "proxy_service_type": self.proxy_service_type,
                 "proxy_api_key": self.proxy_api_key,
@@ -604,7 +632,81 @@ class MainWindow(QMainWindow):
         
         finally:
             self.get_sheets_btn.setEnabled(True)
-
+    
+    def on_auto_refresh_changed(self):
+        """Khi checkbox auto-refresh thay đổi"""
+        if self.auto_refresh_check.isChecked():
+            interval_ms = self.refresh_interval_spin.value() * 60 * 1000
+            self.sheets_refresh_timer.start(interval_ms)
+            self.log(f"Auto-refresh enabled: every {self.refresh_interval_spin.value()} minutes")
+        else:
+            self.sheets_refresh_timer.stop()
+            self.log("Auto-refresh disabled")
+        self.save_data()
+    
+    def on_refresh_interval_changed(self):
+        """Khi interval thay đổi"""
+        if self.auto_refresh_check.isChecked():
+            interval_ms = self.refresh_interval_spin.value() * 60 * 1000
+            self.sheets_refresh_timer.setInterval(interval_ms)
+            self.sheets_refresh_timer.start()  # Restart với interval mới
+        self.save_data()
+    
+    def auto_refresh_google_sheets(self):
+        """Tự động refresh dữ liệu từ Google Sheets và cập nhật vào worker đang chạy"""
+        if not self.auto_refresh_check.isChecked():
+            return
+        
+        sheet_id = self.sheet_id_input.text().strip()
+        if not sheet_id:
+            return
+        
+        worksheet_name = self.worksheet_name_input.text().strip()
+        if not worksheet_name:
+            worksheet_name = None
+        
+        try:
+            # Initialize Google Sheets client
+            client = GoogleSheetsClient()
+            
+            # Get keyword-domain pairs
+            pairs = client.get_keyword_domain_pairs(sheet_id, worksheet_name)
+            
+            if not pairs:
+                return
+            
+            # Format data as "keyword|domain" per line
+            formatted_data = []
+            for keyword, domain in pairs:
+                if keyword and domain:
+                    formatted_data.append(f"{keyword}|{domain}")
+            
+            new_data = "\n".join(formatted_data)
+            
+            # Update the input area
+            self.click_ads_input.setPlainText(new_data)
+            self.click_ads_data = new_data
+            
+            # Update all running workers with new data
+            updated_count = 0
+            for profile_id, worker in self.workers.items():
+                if worker.isRunning() and hasattr(worker, 'data_list'):
+                    worker.data_list = new_data
+                    updated_count += 1
+            
+            if updated_count > 0:
+                self.log(f"🔄 Auto-refreshed Google Sheets: {len(formatted_data)} entries, updated {updated_count} worker(s)")
+                self.sheets_status_label.setText(f"Auto-refreshed: {len(formatted_data)} entries / Tự động cập nhật: {len(formatted_data)} mục")
+                self.sheets_status_label.setStyleSheet("color: green; font-size: 9px;")
+            else:
+                self.log(f"🔄 Auto-refreshed Google Sheets: {len(formatted_data)} entries (no workers running)")
+                self.sheets_status_label.setText(f"Auto-refreshed: {len(formatted_data)} entries / Tự động cập nhật")
+                self.sheets_status_label.setStyleSheet("color: blue; font-size: 9px;")
+            
+        except Exception as e:
+            self.log(f"Auto-refresh Google Sheets error: {e}")
+            self.sheets_status_label.setText(f"Auto-refresh error / Lỗi tự động cập nhật")
+            self.sheets_status_label.setStyleSheet("color: orange; font-size: 9px;")
 
     def save_settings(self):
         # Update capsolver API key from input
