@@ -217,17 +217,7 @@ class BrowserManager:
             return False
 
     def start_browser(self, profile_id, proxy=None, cookie=None, window_args=None, profile_name=None, proxy_service_config=None, on_proxy_failed=None):
-        """Start browser with Playwright using GoLogin Chrome.
-        
-        Args:
-            profile_id: Profile ID
-            proxy: Proxy string (IP:Port)
-            cookie: Cookie string
-            window_args: Window arguments
-            profile_name: Profile name
-            proxy_service_config: Dict with proxy service config (for auto-retry)
-            on_proxy_failed: Callback function when proxy fails (profile_id, old_proxy) -> new_proxy or None
-        """
+        """Start browser with Playwright using GoLogin Chrome."""
         if profile_id in self.pages:
             return True, "Already Running"
 
@@ -236,7 +226,6 @@ class BrowserManager:
             print(f"[{profile_id}] Testing proxy connection: {proxy[:50]}...")
             if not self.test_proxy_connection(proxy):
                 print(f"[{profile_id}] ⚠️ Proxy connection failed: {proxy[:50]}...")
-                # Try to get new proxy if callback is provided
                 if on_proxy_failed:
                     try:
                         new_proxy = on_proxy_failed(profile_id, proxy)
@@ -263,7 +252,6 @@ class BrowserManager:
         # Window settings
         is_mobile = False
         scale = 1.0
-        
         if window_args:
              scale = window_args.get('scale', 1.0)
              is_mobile = window_args.get('is_mobile', False)
@@ -272,12 +260,8 @@ class BrowserManager:
         device_type = "Mobile" if is_mobile else "PC"
         fingerprint = self.get_fingerprint(profile_id, device_type)
         selected_ua = None
-        
         if fingerprint and 'gologin' in fingerprint:
-            selected_ua = fingerprint['gologin'].get('userAgent')
-            if not selected_ua:
-                 selected_ua = fingerprint['gologin'].get('navigator', {}).get('userAgent')
-            
+            selected_ua = fingerprint['gologin'].get('userAgent') or fingerprint['gologin'].get('navigator', {}).get('userAgent')
             if selected_ua:
                 print(f"[{profile_id}] Using Fingerprint UA: {selected_ua}")
 
@@ -288,17 +272,60 @@ class BrowserManager:
         profile_path = os.path.join(self.base_profile_dir, f'profile_{profile_id}')
         
         try:
-            # Parse proxy for launch args
-            proxy_server = None
-            if proxy:
-                parts = proxy.split(':')
-                if len(parts) >= 2:
-                    proxy_host = parts[0]
-                    proxy_port = parts[1]
-                    proxy_server = f"{proxy_host}:{proxy_port}"
+            # --- TÍNH TOÁN VỊ TRÍ CỬA SỔ (AUTO ARRANGE) ---
+            window_width = 500
+            window_height = 600
+            if window_args:
+                window_width = window_args.get('width', 500)
+                window_height = window_args.get('height', 600)
+
+            # Giả sử màn hình có độ phân giải phổ biến hoặc lấy từ window_args nếu có
+            screen_width = 1920
+            screen_height = 1080
             
-            # Launch args (without --user-data-dir)
+            # Tính toán vị trí dựa trên Profile ID (profile_id thường là chuỗi "1", "2"...)
+            try:
+                p_id = int(profile_id) - 1 # Chuyển về 0-based index
+            except:
+                p_id = 0
+
+            # Tính số cột có thể hiển thị trên màn hình
+            cols = max(1, screen_width // window_width)
+            
+            row = p_id // cols
+            col = p_id % cols
+            
+            x_pos = col * (window_width + 10) # 10px khoảng cách giữa các cửa sổ
+            y_pos = row * (window_height + 40) # 40px cho thanh title bar
+            
+            # Đảm bảo không tràn khỏi màn hình quá nhiều (quay vòng)
+            if y_pos + window_height > screen_height:
+                y_pos = (row % 3) * 100 # Reset nhẹ nếu quá nhiều hàng
+
+            # --- XỬ LÝ PROXY CHÍNH XÁC ---
+            playwright_proxy = None
+            if proxy:
+                # Định dạng mong muốn: user:pass@ip:port
+                if "@" in proxy:
+                    auth_part, server_part = proxy.split("@")
+                    user, pw = auth_part.split(":")
+                    playwright_proxy = {
+                        "server": f"http://{server_part}",
+                        "username": user,
+                        "password": pw
+                    }
+                    print(f"[{profile_id}] Using authenticated proxy: {server_part}")
+                else:
+                    # Định dạng: ip:port
+                    playwright_proxy = {
+                        "server": f"http://{proxy}"
+                    }
+                    print(f"[{profile_id}] Using proxy: {proxy}")
+            
+            # Launch args
             launch_args = [
+                f"--window-position={x_pos},{y_pos}", # THÊM VỊ TRÍ
+                f"--window-size={window_width},{window_height}", # THÊM KÍCH THƯỚC
                 "--restore-last-session",
                 "--font-masking-mode=2",
                 "--no-first-run",
@@ -308,67 +335,43 @@ class BrowserManager:
                 "--disable-blink-features=AutomationControlled",
             ]
             
-            # Add proxy to launch args if available
-            if proxy_server:
-                launch_args.append(f"--proxy-server=http://{proxy_server}")
-                print(f"[{profile_id}] Using proxy via launch args: {proxy_server}")
-            
-            if timezone:
-                launch_args.append(f"--timezone={timezone}")
-            
             if scale != 1.0:
                 launch_args.append(f"--force-device-scale-factor={scale}")
             
             # Get playwright instance
             playwright = self._get_playwright()
             
-            # Use launch_persistent_context for profile support
+            # Sử dụng tham số 'proxy' chính thức của Playwright
             context = playwright.chromium.launch_persistent_context(
                 user_data_dir=profile_path,
                 executable_path=self.chrome_exe_path,
                 headless=False,
                 args=launch_args,
+                proxy=playwright_proxy,
                 user_agent=selected_ua if selected_ua else None,
-                viewport={'width': 1920, 'height': 1080} if not is_mobile else {'width': 412, 'height': 915}
+                no_viewport=True # Để Chrome tự nhận kích thước từ window-size args
             )
             
-            # Get the page (persistent context starts with a page)
             pages = context.pages
-            
-            # Close all existing tabs/pages except first
             print(f"[{profile_id}] Closing old tabs...")
             for i, old_page in enumerate(pages):
-                if i > 0:  # Keep first page, close others
-                    try:
-                        old_page.close()
-                    except:
-                        pass
+                if i > 0:
+                    try: old_page.close()
+                    except: pass
             
-            # Get or create fresh page
-            if pages:
-                page = pages[0]
-            else:
-                page = context.new_page()
-            
+            page = pages[0] if pages else context.new_page()
             print(f"[{profile_id}] Fresh tab ready")
             
-            # Store references
             self.contexts[profile_id] = context
             self.pages[profile_id] = page
             if context.browser:
                 self.browsers[profile_id] = context.browser
             
             # Anti-detection
-            page.add_init_script("""
-                Object.defineProperty(navigator, 'webdriver', {
-                    get: () => undefined
-                })
-            """)
+            page.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
             
-            # Go to blank page
             page.goto("about:blank")
             print(f"[{profile_id}] Browser started successfully")
-            
             return True, "Browser Started"
             
         except Exception as e:

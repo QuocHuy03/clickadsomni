@@ -203,7 +203,7 @@ class WWProxyManager:
 
 
 class TMProxyManager:
-    """Quản lý proxy từ TMProxy API"""
+    """Quản lý proxy từ TMProxy API (tmproxy.com)"""
     
     BASE_URL = "https://tmproxy.com/api/proxy"
     
@@ -217,13 +217,12 @@ class TMProxyManager:
         self.api_key = api_key
         self.id_location = id_location
         self.id_isp = id_isp
-        self.current_proxy = None
     
     def get_locations(self) -> list:
-        """Lấy danh sách các location có proxy"""
+        """Lấy danh sách các location có proxy (POST)"""
         try:
             url = f"{self.BASE_URL}/location"
-            response = requests.post(url, json={}, headers={'accept': 'application/json'}, timeout=10)
+            response = requests.post(url, json={}, headers={'accept': 'application/json'}, timeout=15)
             
             if response.status_code == 200:
                 data = response.json()
@@ -235,10 +234,10 @@ class TMProxyManager:
             return []
     
     def get_isps(self) -> list:
-        """Lấy danh sách các ISP"""
+        """Lấy danh sách các ISP (POST)"""
         try:
             url = f"{self.BASE_URL}/isp"
-            response = requests.post(url, json={}, headers={'accept': 'application/json'}, timeout=10)
+            response = requests.post(url, json={}, headers={'accept': 'application/json'}, timeout=15)
             
             if response.status_code == 200:
                 data = response.json()
@@ -249,8 +248,8 @@ class TMProxyManager:
             print(f"Error getting TMProxy ISPs: {e}")
             return []
     
-    def get_new_proxy(self) -> Optional[Dict[str, Any]]:
-        """Lấy proxy mới từ TMProxy"""
+    def get_new_proxy(self) -> Dict[str, Any]:
+        """Lấy proxy mới từ TMProxy (POST)"""
         try:
             url = f"{self.BASE_URL}/get-new-proxy"
             payload = {
@@ -262,26 +261,18 @@ class TMProxyManager:
                 url, 
                 json=payload, 
                 headers={'accept': 'application/json', 'Content-Type': 'application/json'}, 
-                timeout=10
+                timeout=15
             )
             
             if response.status_code == 200:
-                data = response.json()
-                if data.get("code") == 0 and data.get("data"):
-                    self.current_proxy = data["data"]
-                    return self.current_proxy
-                else:
-                    print(f"TMProxy API error: {data.get('message', 'Unknown error')}")
-                    return None
+                return response.json()
             else:
-                print(f"TMProxy API HTTP error: {response.status_code}")
-                return None
+                return {"code": -1, "message": f"HTTP Error {response.status_code}"}
         except Exception as e:
-            print(f"Error getting TMProxy: {e}")
-            return None
+            return {"code": -1, "message": str(e)}
     
-    def get_current_proxy(self) -> Optional[Dict[str, Any]]:
-        """Lấy thông tin proxy hiện tại"""
+    def get_current_proxy(self) -> Dict[str, Any]:
+        """Lấy thông tin proxy hiện tại (POST)"""
         try:
             url = f"{self.BASE_URL}/get-current-proxy"
             payload = {"api_key": self.api_key}
@@ -289,57 +280,55 @@ class TMProxyManager:
                 url, 
                 json=payload, 
                 headers={'accept': 'application/json', 'Content-Type': 'application/json'}, 
-                timeout=10
+                timeout=15
             )
             
             if response.status_code == 200:
-                data = response.json()
-                if data.get("code") == 0 and data.get("data"):
-                    self.current_proxy = data["data"]
-                    return self.current_proxy
-            return None
+                return response.json()
+            else:
+                return {"code": -1, "message": f"HTTP Error {response.status_code}"}
         except Exception as e:
-            print(f"Error getting current TMProxy: {e}")
-            return None
+            return {"code": -1, "message": str(e)}
     
-    def format_proxy_string(self, proxy_data: Dict[str, Any], proxy_type: str = "https") -> str:
+    def format_proxy_string(self, proxy_data: Dict[str, Any]) -> str:
         """
-        Format proxy data thành chuỗi IP:Port
-        
-        Args:
-            proxy_data: Dữ liệu proxy từ API
-            proxy_type: 'https' hoặc 'socks5'
+        Format proxy data thành chuỗi user:pass@ip:port hoặc ip:port
         """
         if not proxy_data:
             return ""
         
-        if proxy_type == "https":
-            https_str = proxy_data.get("https", "")
-            if https_str:
-                # Format: username:password@ip:port hoặc ip:port
-                return https_str.replace("https://", "").replace("http://", "")
-        elif proxy_type == "socks5":
-            socks5_str = proxy_data.get("socks5", "")
-            if socks5_str:
-                # Format: username:password@ip:port hoặc ip:port
-                return socks5_str.replace("socks5://", "")
+        # Lấy data object
+        data = proxy_data.get("data", {}) if "data" in proxy_data else proxy_data
+        if not data:
+            return ""
+
+        # Ưu tiên IP từ public_ip
+        ip = data.get("public_ip")
         
-        # Fallback: dùng public_ip và port từ https/socks5
-        public_ip = proxy_data.get("public_ip", "")
-        if public_ip:
-            # Try to extract port from https or socks5
-            https_str = proxy_data.get("https", "")
-            if https_str:
-                # Extract port from https://username:password@ip:port
-                import re
-                match = re.search(r':(\d+)$', https_str)
-                if match:
-                    port = match.group(1)
-                    username = proxy_data.get("username", "")
-                    password = proxy_data.get("password", "")
-                    if username and password:
-                        return f"{username}:{password}@{public_ip}:{port}"
-                    return f"{public_ip}:{port}"
+        # Thử tìm port từ https hoặc socks5
+        port = ""
+        for key in ["https", "socks5"]:
+            val = data.get(key, "")
+            if ":" in val:
+                port = val.split(":")[-1]
+                break
         
+        # Nếu không có public_ip, thử parse từ chuỗi proxy
+        if not ip:
+            proxy_val = data.get("https") or data.get("socks5") or ""
+            if "@" in proxy_val:
+                # user:pass@ip:port
+                ip = proxy_val.split("@")[-1].split(":")[0]
+            elif ":" in proxy_val:
+                # ip:port
+                ip = proxy_val.split(":")[0]
+        
+        if ip and port:
+            user = data.get("username", "")
+            pw = data.get("password", "")
+            if user and pw:
+                return f"{user}:{pw}@{ip}:{port}"
+            return f"{ip}:{port}"
+            
         return ""
 

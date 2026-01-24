@@ -44,13 +44,11 @@ class MainWindow(QMainWindow):
         self.capsolver_api_key = data.get("capsolver_api_key", "")
         print(f"[DEBUG MAINWINDOW] Loaded CapSolver API key from file: '{self.capsolver_api_key[:20] if self.capsolver_api_key else 'EMPTY'}...'")
 
-        # Proxy Service Settings
-        self.proxy_service_type = data.get("proxy_service_type", "None")
+        # Proxy Service Settings (TMProxy only)
+        self.proxy_service_type = data.get("proxy_service_type", "TMProxy")
         self.proxy_api_key = data.get("proxy_api_key", "")
-        self.proxy_region = data.get("proxy_region", "random")
-        self.proxy_province_id = data.get("proxy_province_id", -1)
-        self.proxy_auto_rotate = data.get("proxy_auto_rotate", False)
-        self.proxy_rotate_interval = data.get("proxy_rotate_interval", 30)
+        self.proxy_location_id = data.get("proxy_location_id", 0)
+        self.proxy_isp_id = data.get("proxy_isp_id", 0)
 
 
         # Central Widget
@@ -431,12 +429,10 @@ class MainWindow(QMainWindow):
             "proxies": {}, 
             "cookies": {},
             "proxy_services": {},
-            "proxy_service_type": "None",
+            "proxy_service_type": "TMProxy",
             "proxy_api_key": "",
-            "proxy_region": "random",
-            "proxy_province_id": -1,
-            "proxy_auto_rotate": False,
-            "proxy_rotate_interval": 30
+            "proxy_location_id": 0,
+            "proxy_isp_id": 0
         }
 
     def save_data(self):
@@ -460,10 +456,8 @@ class MainWindow(QMainWindow):
                 "capsolver_api_key": self.capsolver_api_key_input.text(),
                 "proxy_service_type": self.proxy_service_type,
                 "proxy_api_key": self.proxy_api_key,
-                "proxy_region": self.proxy_region,
-                "proxy_province_id": self.proxy_province_id,
-                "proxy_auto_rotate": self.proxy_auto_rotate,
-                "proxy_rotate_interval": self.proxy_rotate_interval,
+                "proxy_location_id": getattr(self, 'proxy_location_id', 0),
+                "proxy_isp_id": getattr(self, 'proxy_isp_id', 0),
                 "settings": {
                     "width": self.width_spin.value(),
                     "height": self.height_spin.value(),
@@ -499,140 +493,64 @@ class MainWindow(QMainWindow):
         self.log("Settings saved.")
     
     def open_proxy_config_dialog(self, profile_id: int):
-        """Open dialog to configure proxy service for a specific profile"""
+        """Open dialog to configure TMProxy service for a specific profile"""
         dialog = QDialog(self)
-        dialog.setWindowTitle(f"Proxy Service Config - Profile {profile_id}")
-        dialog.setMinimumWidth(600)
-        dialog.setMinimumHeight(400)
+        dialog.setWindowTitle(f"TMProxy Config - Profile {profile_id}")
+        dialog.setMinimumWidth(500)
+        dialog.setMinimumHeight(350)
         
         layout = QVBoxLayout(dialog)
         
         # Get current config for this profile
         profile_id_str = str(profile_id)
         current_config = self.profile_proxy_services.get(profile_id_str, {
-            "type": "None",
+            "type": "TMProxy",
             "api_key": "",
-            "region": "random",
-            "province_id": -1,
-            "province_name": "Random",
             "location_id": 0,
             "location_name": "Random",
             "isp_id": 0,
-            "isp_name": "Random",
-            "auto_rotate": False,
-            "rotate_interval": 30
+            "isp_name": "Random"
         })
         
-        # Proxy Type
-        type_layout = QHBoxLayout()
-        type_layout.addWidget(QLabel("Proxy Type:"))
-        proxy_type_combo = QComboBox()
-        proxy_type_combo.addItems(["None", "KiotProxy", "WWProxy", "TMProxy"])
-        proxy_type_combo.setCurrentText(current_config.get("type", "None"))
-        type_layout.addWidget(proxy_type_combo)
-        layout.addLayout(type_layout)
-        
-        # API Key
-        api_key_layout = QHBoxLayout()
-        api_key_layout.addWidget(QLabel("API Key:"))
+        # API Key Section
+        api_key_group = QGroupBox("API Key")
+        api_key_group_layout = QVBoxLayout()
         api_key_input = QLineEdit()
-        api_key_input.setPlaceholderText("Enter API key")
+        api_key_input.setPlaceholderText("Enter TMProxy API key")
         api_key_input.setEchoMode(QLineEdit.Password)
         api_key_input.setText(current_config.get("api_key", ""))
-        api_key_layout.addWidget(api_key_input)
-        layout.addLayout(api_key_layout)
+        api_key_group_layout.addWidget(api_key_input)
+        api_key_group.setLayout(api_key_group_layout)
+        layout.addWidget(api_key_group)
         
-        # Region (KiotProxy)
-        region_layout = QHBoxLayout()
-        region_label = QLabel("Region (KiotProxy):")
-        region_combo = QComboBox()
-        region_combo.addItems(["random", "bac", "trung", "nam"])
-        region_combo.setCurrentText(current_config.get("region", "random"))
-        region_layout.addWidget(region_label)
-        region_layout.addWidget(region_combo)
-        layout.addLayout(region_layout)
-        
-        # Province (WWProxy) - ComboBox instead of SpinBox
-        province_layout = QHBoxLayout()
-        province_label = QLabel("Province (WWProxy):")
-        province_combo = QComboBox()
-        province_combo.setEditable(False)
-        # Add "Random" option first
-        province_combo.addItem("Random (-1)", -1)
-        province_layout.addWidget(province_label)
-        province_layout.addWidget(province_combo)
-        layout.addLayout(province_layout)
-        
-        # Location (TMProxy) - ComboBox instead of SpinBox
-        location_layout = QHBoxLayout()
-        location_label = QLabel("Location (TMProxy):")
+        # Location Section
+        location_group = QGroupBox("Location")
+        location_group_layout = QVBoxLayout()
         location_combo = QComboBox()
         location_combo.setEditable(False)
-        # Add "Random" option first
         location_combo.addItem("Random (0)", 0)
-        location_layout.addWidget(location_label)
-        location_layout.addWidget(location_combo)
-        layout.addLayout(location_layout)
+        location_group_layout.addWidget(location_combo)
+        location_group.setLayout(location_group_layout)
+        layout.addWidget(location_group)
         
-        # ISP (TMProxy) - ComboBox instead of SpinBox
-        isp_layout = QHBoxLayout()
-        isp_label = QLabel("ISP (TMProxy):")
+        # ISP Section
+        isp_group = QGroupBox("ISP")
+        isp_group_layout = QVBoxLayout()
         isp_combo = QComboBox()
         isp_combo.setEditable(False)
-        # Add "Random" option first
         isp_combo.addItem("Random (0)", 0)
-        isp_layout.addWidget(isp_label)
-        isp_layout.addWidget(isp_combo)
-        layout.addLayout(isp_layout)
+        isp_group_layout.addWidget(isp_combo)
+        isp_group.setLayout(isp_group_layout)
+        layout.addWidget(isp_group)
         
         # Loading label for async operations
-        loading_label = QLabel("Loading...")
+        loading_label = QLabel("Loading locations and ISPs...")
         loading_label.setVisible(False)
-        loading_label.setStyleSheet("color: blue;")
+        loading_label.setStyleSheet("color: blue; font-style: italic;")
         layout.addWidget(loading_label)
-        
-        # Function to load WWProxy provinces
-        def load_wwproxy_provinces():
-            if proxy_type_combo.currentText() != "WWProxy":
-                return
-            
-            loading_label.setText("Loading provinces...")
-            loading_label.setVisible(True)
-            dialog.repaint()
-            
-            try:
-                from core.proxy_manager import WWProxyManager
-                manager = WWProxyManager("", -1)  # Dummy key for fetching provinces
-                provinces = manager.get_provinces()
-                
-                province_combo.clear()
-                province_combo.addItem("Random (-1)", -1)
-                
-                current_province_id = current_config.get("province_id", -1)
-                current_index = 0
-                
-                for idx, province in enumerate(provinces):
-                    province_id = province.get("id", -1)
-                    province_name = province.get("name", f"Province {province_id}")
-                    province_combo.addItem(f"{province_name} ({province_id})", province_id)
-                    
-                    if province_id == current_province_id:
-                        current_index = idx + 1  # +1 because of "Random" option
-                
-                province_combo.setCurrentIndex(current_index if current_index > 0 else 0)
-            except Exception as e:
-                self.log(f"Error loading WWProxy provinces: {e}")
-                province_combo.clear()
-                province_combo.addItem("Random (-1)", -1)
-            finally:
-                loading_label.setVisible(False)
         
         # Function to load TMProxy locations and ISPs
         def load_tmproxy_data():
-            if proxy_type_combo.currentText() != "TMProxy":
-                return
-            
-            loading_label.setText("Loading locations and ISPs...")
             loading_label.setVisible(True)
             dialog.repaint()
             
@@ -685,35 +603,8 @@ class MainWindow(QMainWindow):
             finally:
                 loading_label.setVisible(False)
         
-        # Update visibility and load data based on proxy type
-        def update_visibility():
-            proxy_type = proxy_type_combo.currentText()
-            region_label.setVisible(proxy_type == "KiotProxy")
-            region_combo.setVisible(proxy_type == "KiotProxy")
-            
-            province_label.setVisible(proxy_type == "WWProxy")
-            province_combo.setVisible(proxy_type == "WWProxy")
-            
-            location_label.setVisible(proxy_type == "TMProxy")
-            location_combo.setVisible(proxy_type == "TMProxy")
-            isp_label.setVisible(proxy_type == "TMProxy")
-            isp_combo.setVisible(proxy_type == "TMProxy")
-            
-            # Load data when switching to specific proxy type
-            if proxy_type == "WWProxy" and province_combo.count() == 1:  # Only "Random" option
-                load_wwproxy_provinces()
-            elif proxy_type == "TMProxy" and location_combo.count() == 1:  # Only "Random" option
-                load_tmproxy_data()
-        
-        proxy_type_combo.currentTextChanged.connect(update_visibility)
-        
-        # Load initial data if proxy type is already set
-        if current_config.get("type") == "WWProxy":
-            load_wwproxy_provinces()
-        elif current_config.get("type") == "TMProxy":
-            load_tmproxy_data()
-        
-        update_visibility()
+        # Load data when dialog opens
+        load_tmproxy_data()
         
         # Buttons
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -722,96 +613,28 @@ class MainWindow(QMainWindow):
         layout.addWidget(buttons)
         
         if dialog.exec_() == QDialog.Accepted:
-            # Save config
-            config = {
-                "type": proxy_type_combo.currentText(),
-                "api_key": api_key_input.text()
-            }
+            # Save config - always use TMProxy
+            location_id = location_combo.currentData()
+            if location_id is None:
+                location_id = 0
             
-            # Add type-specific config
-            if proxy_type_combo.currentText() == "KiotProxy":
-                config["region"] = region_combo.currentText()
-            elif proxy_type_combo.currentText() == "WWProxy":
-                province_id = province_combo.currentData()
-                if province_id is None:
-                    province_id = -1
-                config["province_id"] = province_id
-                config["province_name"] = province_combo.currentText()
-            elif proxy_type_combo.currentText() == "TMProxy":
-                location_id = location_combo.currentData()
-                if location_id is None:
-                    location_id = 0
-                config["location_id"] = location_id
-                config["location_name"] = location_combo.currentText()
-                
-                isp_id = isp_combo.currentData()
-                if isp_id is None:
-                    isp_id = 0
-                config["isp_id"] = isp_id
-                config["isp_name"] = isp_combo.currentText()
+            isp_id = isp_combo.currentData()
+            if isp_id is None:
+                isp_id = 0
+            
+            config = {
+                "type": "TMProxy",
+                "api_key": api_key_input.text(),
+                "location_id": location_id,
+                "location_name": location_combo.currentText(),
+                "isp_id": isp_id,
+                "isp_name": isp_combo.currentText()
+            }
             
             self.profile_proxy_services[profile_id_str] = config
             self.save_data()
-            self.log(f"Proxy service config saved for Profile {profile_id}")
+            self.log(f"TMProxy config saved for Profile {profile_id}")
     
-    def fetch_proxy_from_service(self, profile_id: str = None) -> str:
-        """Fetch proxy from configured service for a specific profile or global"""
-        try:
-            # Get proxy service config for this profile or use global
-            if profile_id and profile_id in self.profile_proxy_services:
-                config = self.profile_proxy_services[profile_id]
-                proxy_type = config.get("type", "None")
-                api_key = config.get("api_key", "")
-                region = config.get("region", "random")
-                province_id = config.get("province_id", -1)
-                location_id = config.get("location_id", 0)
-                isp_id = config.get("isp_id", 0)
-            else:
-                # Use global settings
-                proxy_type = self.proxy_service_type
-                api_key = self.proxy_api_key
-                region = self.proxy_region
-                province_id = self.proxy_province_id
-                location_id = getattr(self, 'proxy_location_id', 0)
-                isp_id = getattr(self, 'proxy_isp_id', 0)
-            
-            if proxy_type == "None" or not api_key:
-                return ""
-            
-            from core.proxy_manager import KiotProxyManager, WWProxyManager, TMProxyManager
-            
-            if proxy_type == "KiotProxy":
-                manager = KiotProxyManager(api_key, region)
-                proxy_data = manager.get_new_proxy()
-                if proxy_data:
-                    return manager.format_proxy_string(proxy_data, "http")
-            
-            elif proxy_type == "WWProxy":
-                manager = WWProxyManager(api_key, province_id)
-                proxy_data = manager.get_new_proxy()
-                if proxy_data:
-                    return manager.format_proxy_string(proxy_data)
-            
-            elif proxy_type == "TMProxy":
-                # Get location_id and isp_id from config
-                if profile_id and profile_id in self.profile_proxy_services:
-                    config = self.profile_proxy_services[profile_id]
-                    location_id = config.get("location_id", 0)
-                    isp_id = config.get("isp_id", 0)
-                else:
-                    location_id = getattr(self, 'proxy_location_id', 0)
-                    isp_id = getattr(self, 'proxy_isp_id', 0)
-                
-                manager = TMProxyManager(api_key, location_id, isp_id)
-                proxy_data = manager.get_new_proxy()
-                if proxy_data:
-                    return manager.format_proxy_string(proxy_data, "https")
-            
-            return ""
-        except Exception as e:
-            self.log(f"Error fetching proxy from service: {e}")
-            return ""
-
     def on_schedule_enabled_changed(self):
         self.schedule_enabled = self.schedule_enable_check.isChecked()
         self.save_data()
@@ -1143,21 +966,17 @@ class MainWindow(QMainWindow):
             # Get proxy service config for this profile (profile-specific or global)
             pid_str = str(profile_id)
             profile_proxy_config = self.profile_proxy_services.get(pid_str, {})
-            if profile_proxy_config.get("type") != "None":
+            if profile_proxy_config.get("type") == "TMProxy":
                 proxy_service_config = {
-                    "type": profile_proxy_config.get("type", "None"),
+                    "type": "TMProxy",
                     "api_key": profile_proxy_config.get("api_key", ""),
-                    "region": profile_proxy_config.get("region", "random"),
-                    "province_id": profile_proxy_config.get("province_id", -1),
                     "location_id": profile_proxy_config.get("location_id", 0),
                     "isp_id": profile_proxy_config.get("isp_id", 0)
                 }
             else:
                 proxy_service_config = {
-                    "type": self.proxy_service_type,
-                    "api_key": self.proxy_api_key,
-                    "region": self.proxy_region,
-                    "province_id": self.proxy_province_id,
+                    "type": "TMProxy",
+                    "api_key": getattr(self, 'proxy_api_key', ''),
                     "location_id": getattr(self, 'proxy_location_id', 0),
                     "isp_id": getattr(self, 'proxy_isp_id', 0)
                 }
@@ -1333,38 +1152,6 @@ class MainWindow(QMainWindow):
 
         # api_key = self.api_key_input.text() # Not used
         proxy = self.profile_proxies.get(pid_str, "").strip()
-        
-        # Auto fetch proxy from service if enabled and no proxy set
-        # Check profile-specific config first, then global
-        profile_proxy_config = self.profile_proxy_services.get(pid_str, {})
-        proxy_service_type = profile_proxy_config.get("type", self.proxy_service_type)
-        
-        # Only fetch proxy if service is configured and no proxy is set
-        if proxy_service_type != "None" and not proxy:
-            try:
-                proxy = self.fetch_proxy_from_service(pid_str)
-                if proxy:
-                    # Update proxy in table and save
-                    self.profile_proxies[pid_str] = proxy
-                    self.save_data()
-                    # Update table display
-                    try:
-                        row_idx = int(pid_str) - 1
-                        if row_idx >= 0:
-                            proxy_item = self.table.item(row_idx, 3)
-                            if proxy_item:
-                                proxy_item.setText(proxy)
-                    except:
-                        pass
-                    self.log(f"[Profile {pid_str}] Auto-fetched proxy: {proxy[:50]}...")
-                else:
-                    self.log(f"[Profile {pid_str}] Failed to fetch proxy from service. Running without proxy.")
-            except Exception as e:
-                self.log(f"[Profile {pid_str}] Error fetching proxy: {e}. Running without proxy.")
-        elif not proxy:
-            # Profile has no proxy and no proxy service configured - that's OK, just log it
-            pass  # Silent - no need to log if no proxy is configured
-        
         cookie = self.profile_cookies.get(pid_str, "").strip()
         
         # Get Window Settings
@@ -1374,106 +1161,31 @@ class MainWindow(QMainWindow):
         
         # Start Click Ads Worker
         data_list = self.click_ads_input.toPlainText()
-        device_type = self.click_ads_settings.get("device_type", "PC")
-        scroll_duration = self.click_ads_settings.get("scroll_duration", 10)
-        restart_mode = self.click_ads_settings.get("restart_mode", "After list complete / Sau khi hết list")
-        restart_interval_minutes = self.click_ads_settings.get("restart_interval_minutes", 60)
-        # Keep old params for backward compatibility (set to defaults)
-        max_captcha_before_restart = 999  # Disabled
-        max_clicks_before_restart = 999999  # Disabled
-        min_restart_interval = 0  # Disabled
-        # Mobile mode is determined by device_type in Click Ads tab
-        is_mobile = (device_type == "Mobile")
+        device_type = self.device_type_combo.currentText()
+        scroll_duration = self.scroll_duration_spin.value()
+        restart_mode = self.restart_mode_combo.currentText()
+        restart_interval_minutes = self.restart_interval_spin.value()
         
-        # Get profile name
+        max_retry_on_error = 3
+        is_mobile = (device_type == "Mobile")
         profile_name = self.profile_names.get(pid_str, f"Profile {pid_str}")
         
-        # Get proxy service config for this profile (profile-specific or global)
+        # Get proxy service config
         profile_proxy_config = self.profile_proxy_services.get(pid_str, {})
-        if profile_proxy_config.get("type") != "None":
-            # Use profile-specific config
+        if profile_proxy_config.get("type") == "TMProxy":
             proxy_service_config = {
-                "type": profile_proxy_config.get("type", "None"),
+                "type": "TMProxy",
                 "api_key": profile_proxy_config.get("api_key", ""),
-                "region": profile_proxy_config.get("region", "random"),
-                "province_id": profile_proxy_config.get("province_id", -1),
                 "location_id": profile_proxy_config.get("location_id", 0),
                 "isp_id": profile_proxy_config.get("isp_id", 0),
-                "auto_rotate": profile_proxy_config.get("auto_rotate", False),
-                "rotate_interval": profile_proxy_config.get("rotate_interval", 30)
             }
         else:
-            # Use global config
             proxy_service_config = {
-                "type": self.proxy_service_type,
-                "api_key": self.proxy_api_key,
-                "region": self.proxy_region,
-                "province_id": self.proxy_province_id,
+                "type": "TMProxy",
+                "api_key": getattr(self, 'proxy_api_key', ''),
                 "location_id": getattr(self, 'proxy_location_id', 0),
                 "isp_id": getattr(self, 'proxy_isp_id', 0)
             }
-        
-        # Test proxy connection before starting
-        if proxy and proxy.strip():
-            from core.browser_manager import BrowserManager
-            temp_bm = BrowserManager()
-            if not temp_bm.test_proxy_connection(proxy):
-                self.log(f"[Profile {pid_str}] ⚠️ Proxy connection failed: {proxy[:50]}...")
-                # Try to get new proxy from service
-                if proxy_service_config.get("type") != "None":
-                    try:
-                        new_proxy = self.fetch_proxy_from_service(pid_str)
-                        if new_proxy:
-                            proxy = new_proxy
-                            self.profile_proxies[pid_str] = proxy
-                            self.save_data()
-                            # Update table display
-                            try:
-                                row_idx = int(pid_str) - 1
-                                if row_idx >= 0:
-                                    proxy_item = self.table.item(row_idx, 3)
-                                    if proxy_item:
-                                        proxy_item.setText(proxy)
-                            except:
-                                pass
-                            self.log(f"[Profile {pid_str}] ✅ Got new proxy: {proxy[:50]}...")
-                        else:
-                            self.log(f"[Profile {pid_str}] ⚠️ Failed to get new proxy. Removing old proxy.")
-                            proxy = ""
-                            self.profile_proxies[pid_str] = ""
-                            self.save_data()
-                            # Update table display
-                            try:
-                                row_idx = int(pid_str) - 1
-                                if row_idx >= 0:
-                                    proxy_item = self.table.item(row_idx, 3)
-                                    if proxy_item:
-                                        proxy_item.setText("")
-                            except:
-                                pass
-                    except Exception as e:
-                        self.log(f"[Profile {pid_str}] Error getting new proxy: {e}. Removing old proxy.")
-                        proxy = ""
-                        self.profile_proxies[pid_str] = ""
-                        self.save_data()
-                else:
-                    # No proxy service config, remove invalid proxy
-                    self.log(f"[Profile {pid_str}] ⚠️ No proxy service config. Removing invalid proxy.")
-                    proxy = ""
-                    self.profile_proxies[pid_str] = ""
-                    self.save_data()
-                    # Update table display
-                    try:
-                        row_idx = int(pid_str) - 1
-                        if row_idx >= 0:
-                            proxy_item = self.table.item(row_idx, 3)
-                            if proxy_item:
-                                proxy_item.setText("")
-                    except:
-                        pass
-        
-        max_retry_on_error = 3  # Keep for error handling
-        auto_rotate_on_proxy_error = False  # Disabled
         
         worker = ClickAdsWorker(
             profile_id=pid_str,
@@ -1486,25 +1198,21 @@ class MainWindow(QMainWindow):
             profile_name=profile_name,
             capsolver_api_key=self.capsolver_api_key,
             proxy_service_config=proxy_service_config,
-            max_captcha_before_restart=max_captcha_before_restart,
-            max_clicks_before_restart=max_clicks_before_restart,
-            min_restart_interval=min_restart_interval,
             max_retry_on_error=max_retry_on_error,
-            auto_rotate_on_proxy_error=auto_rotate_on_proxy_error,
             restart_mode=restart_mode,
             restart_interval_minutes=restart_interval_minutes
         )
-
 
         worker.log_signal.connect(self.log)
         worker.status_signal.connect(lambda status, r=int(profile_id)-1: self.update_status(r, status))
         worker.action_signal.connect(lambda action, r=int(profile_id)-1: self.update_action(r, action))
         
-        # Connect click tracking for history
         if hasattr(worker, 'click_tracked'):
             worker.click_tracked.connect(self.track_click)
         
-        # Connect restart signal - auto restart when needed
+        if hasattr(worker, 'proxy_updated'):
+            worker.proxy_updated.connect(self.update_profile_proxy)
+        
         if hasattr(worker, 'restart_needed'):
             worker.restart_needed.connect(lambda pid: self.handle_worker_restart(pid))
         
@@ -1554,6 +1262,22 @@ class MainWindow(QMainWindow):
 
     def on_worker_finished(self, row):
         self.update_status(row, "Stopped")
+    
+    def update_profile_proxy(self, profile_id, new_proxy):
+        """Update proxy in table and save to data"""
+        try:
+            pid_str = str(profile_id)
+            self.profile_proxies[pid_str] = new_proxy
+            self.save_data()
+            
+            # Update table UI
+            row_idx = int(profile_id) - 1
+            if row_idx >= 0:
+                item = self.table.item(row_idx, 3)
+                if item:
+                    item.setText(new_proxy)
+        except Exception as e:
+            print(f"Error updating profile proxy UI: {e}")
     
     def handle_worker_restart(self, profile_id):
         """Handle auto restart when worker requests it"""
@@ -1786,7 +1510,7 @@ class MainWindow(QMainWindow):
     <li><b>Edit Profile:</b> Click on Profile Name, Proxy, or Cookie fields to edit directly in the table</li>
     <li><b>Delete Profile:</b> Click "Delete" button in the Controls column</li>
     <li><b>Start/Stop:</b> Use "Start" or "Stop" button for individual profiles, or "Start All"/"Stop All" for all profiles</li>
-    <li><b>Proxy Config:</b> Click "Proxy Config" button to configure proxy service (KiotProxy/WWProxy/TMProxy) for each profile</li>
+    <li><b>Proxy Config:</b> Click "Proxy Config" button to configure TMProxy service for each profile</li>
 </ul>
 
 <p><b>Profile Configuration:</b></p>
@@ -1794,7 +1518,7 @@ class MainWindow(QMainWindow):
     <li><b>Profile Name:</b> Edit directly in the table</li>
     <li><b>Proxy:</b> Format: IP:Port (e.g., 117.7.145.57:21035). Can be set manually or auto-fetched from proxy service</li>
     <li><b>Cookie:</b> Paste Netscape or JSON format cookie (optional)</li>
-    <li><b>Proxy Service:</b> Each profile can have its own proxy service config (API key, region, auto-rotate settings)</li>
+    <li><b>Proxy Service:</b> Each profile can have its own TMProxy config (API key, location, ISP settings)</li>
 </ul>
 
 <h3>2. Click Ads Tab</h3>
@@ -1851,7 +1575,7 @@ class MainWindow(QMainWindow):
     <li><b>Configure Profiles:</b>
         <ul>
             <li>Add profiles with names</li>
-            <li>Set proxy manually or configure proxy service (KiotProxy/WWProxy/TMProxy) for auto-fetch</li>
+            <li>Set proxy manually or configure TMProxy service for auto-fetch</li>
             <li>Add cookies if needed (optional)</li>
         </ul>
     </li>
@@ -1888,9 +1612,8 @@ class MainWindow(QMainWindow):
 <p><b>Per-Profile Proxy Service:</b></p>
 <ul>
     <li>Click "Proxy Config" button on each profile</li>
-    <li>Choose proxy service type: KiotProxy, WWProxy, or TMProxy</li>
-    <li>Enter API key for that profile</li>
-    <li>Configure region (KiotProxy), province ID (WWProxy), or location/ISP ID (TMProxy)</li>
+    <li>Enter TMProxy API key for that profile</li>
+    <li>Select Location and ISP (or leave as Random)</li>
     <li>Enable auto-rotate IP with interval (minutes)</li>
     <li>Each profile can have different API key and settings</li>
 </ul>
@@ -1924,7 +1647,7 @@ class MainWindow(QMainWindow):
     <li><b>Sửa Profile:</b> Nhấn vào các ô Tên Profile, Proxy, hoặc Cookie để chỉnh sửa trực tiếp</li>
     <li><b>Xóa Profile:</b> Nhấn nút "Xóa" trong cột Điều Khiển</li>
     <li><b>Chạy/Dừng:</b> Dùng nút "Start"/"Stop" cho từng profile, hoặc "Chạy Tất Cả"/"Dừng Tất Cả" cho tất cả</li>
-    <li><b>Cấu Hình Proxy:</b> Nhấn nút "Proxy Config" để cấu hình dịch vụ proxy (KiotProxy/WWProxy/TMProxy) cho từng profile</li>
+    <li><b>Cấu Hình Proxy:</b> Nhấn nút "Proxy Config" để cấu hình TMProxy service cho từng profile</li>
 </ul>
 
 <p><b>Cấu Hình Profile:</b></p>
@@ -1932,7 +1655,7 @@ class MainWindow(QMainWindow):
     <li><b>Tên Profile:</b> Sửa trực tiếp trong bảng</li>
     <li><b>Proxy:</b> Định dạng: IP:Port (ví dụ: 117.7.145.57:21035). Có thể nhập thủ công hoặc tự động lấy từ dịch vụ proxy</li>
     <li><b>Cookie:</b> Dán cookie định dạng Netscape hoặc JSON (tùy chọn)</li>
-    <li><b>Dịch Vụ Proxy:</b> Mỗi profile có thể có cấu hình proxy service riêng (API key, vùng, tự động đổi IP)</li>
+    <li><b>Dịch Vụ Proxy:</b> Mỗi profile có thể có cấu hình TMProxy riêng (API key, location, ISP)</li>
 </ul>
 
 <h3>2. Tab Click Ads</h3>
@@ -1989,7 +1712,7 @@ class MainWindow(QMainWindow):
     <li><b>Cấu Hình Profiles:</b>
         <ul>
             <li>Thêm profiles với tên</li>
-            <li>Đặt proxy thủ công hoặc cấu hình proxy service (KiotProxy/WWProxy/TMProxy) để tự động lấy</li>
+            <li>Đặt proxy thủ công hoặc cấu hình TMProxy service để tự động lấy</li>
             <li>Thêm cookies nếu cần (tùy chọn)</li>
         </ul>
     </li>
@@ -2026,9 +1749,8 @@ class MainWindow(QMainWindow):
 <p><b>Proxy Service Theo Profile:</b></p>
 <ul>
     <li>Nhấn nút "Proxy Config" trên mỗi profile</li>
-    <li>Chọn loại proxy service: KiotProxy, WWProxy, hoặc TMProxy</li>
-    <li>Nhập API key cho profile đó</li>
-    <li>Cấu hình vùng (KiotProxy), ID tỉnh (WWProxy), hoặc location/ISP ID (TMProxy)</li>
+    <li>Nhập TMProxy API key cho profile đó</li>
+    <li>Chọn Location và ISP (hoặc để Random)</li>
     <li>Bật tự động đổi IP với khoảng thời gian (phút)</li>
     <li>Mỗi profile có thể có API key và cài đặt khác nhau</li>
 </ul>

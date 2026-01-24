@@ -13,6 +13,7 @@ class ClickAdsWorker(QThread):
     status_signal = pyqtSignal(str)
     action_signal = pyqtSignal(str)
     click_tracked = pyqtSignal(str, str)  # Signal: (profile_id, domain)
+    proxy_updated = pyqtSignal(str, str)  # Signal: (profile_id, new_proxy)
     restart_needed = pyqtSignal(str)  # Signal: (profile_id) - Emit when restart is needed
 
     def __init__(self, profile_id, data_list, device_type="PC", scroll_duration=10, proxy=None, cookie=None, window_args=None, profile_name=None, capsolver_api_key="", proxy_service_config=None, max_captcha_before_restart=999, max_clicks_before_restart=999999, min_restart_interval=0, max_retry_on_error=3, auto_rotate_on_proxy_error=False, restart_mode="After list complete / Sau khi hết list", restart_interval_minutes=60):
@@ -115,203 +116,47 @@ class ClickAdsWorker(QThread):
         if not self.is_running:
             return None
         
-        # Save old proxy in case we need to fallback
-        old_proxy = self.proxy
-        
         try:
-            self.log("🔄 Restarting browser with new IP...")
-            self.status_signal.emit("Restarting Browser...")
+            self.log("🔄 Đang khởi động lại trình duyệt với IP mới...")
+            self.status_signal.emit("Restarting...")
             
-            # Close current browser (if exists)
+            # Close current browser
             try:
                 self.browser_manager.close_browser(self.profile_id)
-                self.interruptible_sleep(2)
+                time.sleep(2)
             except:
-                pass  # Browser might already be closed
+                pass
             
-            # Auto get new IP from proxy service before restarting browser
-            if self.proxy_manager:
-                try:
-                    self.log("🔄 Getting new IP from proxy service...")
-                    proxy_data = self.proxy_manager.get_new_proxy()
-                    if proxy_data:
-                        from core.proxy_manager import KiotProxyManager, TMProxyManager
-                        if isinstance(self.proxy_manager, KiotProxyManager):
-                            new_proxy = self.proxy_manager.format_proxy_string(proxy_data, "http")
-                        elif isinstance(self.proxy_manager, TMProxyManager):
-                            new_proxy = self.proxy_manager.format_proxy_string(proxy_data, "https")
-                        else:
-                            new_proxy = self.proxy_manager.format_proxy_string(proxy_data)
-                        if new_proxy:
-                            self.proxy = new_proxy
-                            self.log(f"✅ Got new IP: {new_proxy[:50]}...")
-                        else:
-                            self.log("⚠️ Failed to format proxy. Running without proxy.")
-                            self.proxy = None
-                    else:
-                        self.log("⚠️ Failed to get proxy from service. Running without proxy.")
-                        self.proxy = None
-                except Exception as e:
-                    self.log(f"⚠️ Error getting proxy from service: {e}. Running without proxy.")
-                    self.proxy = None
+            # Lấy IP mới (có logic đợi nếu cần)
+            new_proxy = self._get_valid_proxy()
+            if new_proxy:
+                self.proxy = new_proxy
             
-            # Callback to handle proxy failure
-            def on_proxy_failed(profile_id, old_proxy):
-                """Callback when proxy fails - try to get new proxy from service"""
-                if self.proxy_manager:
-                    try:
-                        self.log(f"🔄 Proxy failed, trying to get new proxy from service...")
-                        proxy_data = self.proxy_manager.get_new_proxy()
-                        if proxy_data:
-                            from core.proxy_manager import KiotProxyManager, TMProxyManager
-                            if isinstance(self.proxy_manager, KiotProxyManager):
-                                new_proxy = self.proxy_manager.format_proxy_string(proxy_data, "http")
-                            elif isinstance(self.proxy_manager, TMProxyManager):
-                                new_proxy = self.proxy_manager.format_proxy_string(proxy_data, "https")
-                            else:
-                                new_proxy = self.proxy_manager.format_proxy_string(proxy_data)
-                            if new_proxy:
-                                self.proxy = new_proxy
-                                self.log(f"✅ Got new proxy: {new_proxy[:50]}...")
-                                return new_proxy
-                    except Exception as e:
-                        self.log(f"Error getting new proxy: {e}")
-                return None
+            # Mở lại trình duyệt
+            success, msg = self.browser_manager.start_browser(
+                self.profile_id, 
+                proxy=self.proxy, 
+                cookie=self.cookie, 
+                window_args=self.window_args,
+                profile_name=self.profile_name,
+                proxy_service_config=self.proxy_service_config
+            )
             
-            # Try to start browser with new proxy (max 3 attempts)
-            max_attempts = 3
-            for attempt in range(1, max_attempts + 1):
-                try:
-                    self.log(f"🔄 Attempting to start browser (attempt {attempt}/{max_attempts})...")
-                    
-                    # Start browser with new proxy
-                    success, msg = self.browser_manager.start_browser(
-                        self.profile_id, 
-                        proxy=self.proxy, 
-                        cookie=self.cookie, 
-                        window_args=self.window_args,
-                        profile_name=self.profile_name,
-                        proxy_service_config=self.proxy_service_config,
-                        on_proxy_failed=on_proxy_failed
-                    )
-                    
-                    if success:
-                        page = self.browser_manager.pages.get(self.profile_id)
-                        if page:
-                            # Reset counters
-                            self.captcha_count = 0
-                            self.clicks_since_restart = 0
-                            self.last_restart_time = time.time()
-                            self.log("✅ Browser restarted successfully with new IP")
-                            self.status_signal.emit("Browser Open")
-                            return page
-                        else:
-                            self.log("⚠️ Browser started but failed to get page, retrying...")
-                            self.browser_manager.close_browser(self.profile_id)
-                            self.interruptible_sleep(1)
-                            continue
-                    else:
-                        self.log(f"⚠️ Failed to start browser (attempt {attempt}/{max_attempts}): {msg}")
-                        if attempt < max_attempts:
-                            # Try to get another proxy
-                            if self.proxy_manager:
-                                try:
-                                    self.log("🔄 Trying to get another proxy...")
-                                    proxy_data = self.proxy_manager.get_new_proxy()
-                                    if proxy_data:
-                                        from core.proxy_manager import KiotProxyManager, TMProxyManager
-                                        if isinstance(self.proxy_manager, KiotProxyManager):
-                                            self.proxy = self.proxy_manager.format_proxy_string(proxy_data, "http")
-                                        elif isinstance(self.proxy_manager, TMProxyManager):
-                                            self.proxy = self.proxy_manager.format_proxy_string(proxy_data, "https")
-                                        else:
-                                            self.proxy = self.proxy_manager.format_proxy_string(proxy_data)
-                                        self.log(f"✅ Got another proxy: {self.proxy[:50]}...")
-                                        self.interruptible_sleep(1)
-                                        continue
-                                except Exception as e:
-                                    self.log(f"Error getting another proxy: {e}")
-                            
-                            self.interruptible_sleep(2)
-                            continue
-                except Exception as e:
-                    self.log(f"⚠️ Exception during browser start (attempt {attempt}/{max_attempts}): {e}")
-                    if attempt < max_attempts:
-                        self.interruptible_sleep(2)
-                        continue
+            if success:
+                page = self.browser_manager.pages.get(self.profile_id)
+                if page:
+                    self.captcha_count = 0
+                    self.clicks_since_restart = 0
+                    self.last_restart_time = time.time()
+                    self.log("✅ Khởi động lại trình duyệt thành công.")
+                    self.status_signal.emit("Browser Open")
+                    return page
             
-            # If all attempts failed, try to start without proxy as fallback
-            self.log("⚠️ All attempts failed. Trying to start browser without proxy as fallback...")
-            try:
-                self.proxy = None  # Try without proxy
-                success, msg = self.browser_manager.start_browser(
-                    self.profile_id, 
-                    proxy=None, 
-                    cookie=self.cookie, 
-                    window_args=self.window_args,
-                    profile_name=self.profile_name,
-                    proxy_service_config=self.proxy_service_config,
-                    on_proxy_failed=None
-                )
-                
-                if success:
-                    page = self.browser_manager.pages.get(self.profile_id)
-                    if page:
-                        self.log("✅ Browser started without proxy (fallback)")
-                        self.status_signal.emit("Browser Open")
-                        return page
-            except Exception as e:
-                self.log(f"⚠️ Fallback also failed: {e}")
-            
-            # Last resort: try with old proxy
-            if old_proxy:
-                self.log(f"⚠️ Trying to start browser with old proxy as last resort...")
-                try:
-                    self.proxy = old_proxy
-                    success, msg = self.browser_manager.start_browser(
-                        self.profile_id, 
-                        proxy=old_proxy, 
-                        cookie=self.cookie, 
-                        window_args=self.window_args,
-                        profile_name=self.profile_name,
-                        proxy_service_config=self.proxy_service_config,
-                        on_proxy_failed=None
-                    )
-                    
-                    if success:
-                        page = self.browser_manager.pages.get(self.profile_id)
-                        if page:
-                            self.log("✅ Browser started with old proxy (last resort)")
-                            self.status_signal.emit("Browser Open")
-                            return page
-                except Exception as e:
-                    self.log(f"⚠️ Last resort also failed: {e}")
-            
-            self.log("❌ Failed to restart browser after all attempts")
+            self.log(f"❌ Không thể khởi động lại trình duyệt: {msg}")
             return None
             
         except Exception as e:
-            self.log(f"❌ Error restarting browser: {e}")
-            # Try to start browser anyway as last resort
-            try:
-                self.log("🔄 Attempting emergency browser restart...")
-                success, msg = self.browser_manager.start_browser(
-                    self.profile_id, 
-                    proxy=old_proxy if old_proxy else None, 
-                    cookie=self.cookie, 
-                    window_args=self.window_args,
-                    profile_name=self.profile_name,
-                    proxy_service_config=self.proxy_service_config,
-                    on_proxy_failed=None
-                )
-                if success:
-                    page = self.browser_manager.pages.get(self.profile_id)
-                    if page:
-                        self.log("✅ Emergency restart successful")
-                        self.status_signal.emit("Browser Open")
-                        return page
-            except:
-                pass
+            self.log(f"❌ Lỗi khởi động lại: {e}")
             return None
         
     def interruptible_sleep(self, seconds):
@@ -319,65 +164,78 @@ class ClickAdsWorker(QThread):
         while self.is_running and (time.time() - start) < seconds:
             time.sleep(0.5)
 
+    def _get_valid_proxy(self):
+        """Hàm lấy IP mới từ TMProxy, luôn ưu tiên đổi IP mới và xử lý mã 5 (chờ)"""
+        if not self.proxy_manager:
+            return self.proxy
+
+        from core.proxy_manager import TMProxyManager
+        if not isinstance(self.proxy_manager, TMProxyManager):
+            return self.proxy
+
+        # BỎ BƯỚC KIỂM TRA IP HIỆN TẠI ĐỂ LUÔN LẤY IP MỚI
+        
+        self.log("Đang yêu cầu đổi IP mới từ TMProxy...")
+        while self.is_running:
+            res = self.proxy_manager.get_new_proxy()
+            code = res.get("code")
+            message = res.get("message", "")
+            data = res.get("data", {})
+
+            if code == 0: # Thành công
+                proxy_str = self.proxy_manager.format_proxy_string(data)
+                if proxy_str:
+                    self.log(f"Đổi IP thành công: {proxy_str[:30]}...")
+                    # Gửi tín hiệu cập nhật lại giao diện và lưu data
+                    self.proxy_updated.emit(self.profile_id, proxy_str)
+                    return proxy_str
+            
+            elif code == 5: # Cần đợi
+                import re
+                wait_match = re.search(r'(\d+)', message)
+                wait_sec = int(wait_match.group(1)) if wait_match else data.get("next_request", 60)
+                
+                self.log(f"TMProxy: {message}. Đang đếm ngược...")
+                for i in range(wait_sec, 0, -1):
+                    if not self.is_running: return None
+                    
+                    # Cập nhật cột Status (giây nhảy liên tục)
+                    self.status_signal.emit(f"Đợi Proxy ({i}s)")
+                    
+                    # Ghi vào Log UI (mỗi 10 giây hoặc khi còn dưới 5 giây)
+                    if i % 10 == 0 or i <= 5:
+                        self.log(f"Vui lòng đợi đổi IP: còn {i} giây...")
+                        
+                    time.sleep(1)
+                self.log("Hết thời gian chờ, đang thử lấy lại IP...")
+                continue
+            
+            else:
+                self.log(f"Lỗi từ TMProxy (Code {code}): {message}")
+                return self.proxy 
+        
+        return None
+
     def run(self):
         try:
             self.log(f"Starting Click Ads Worker ({self.device_type})")
             self.status_signal.emit("Starting...")
             
-            # Setup Mobile Emulation in window_args if needed
+            # Setup Mobile Emulation
             if self.device_type == "Mobile":
                 if not self.window_args: self.window_args = {}
                 self.window_args['is_mobile'] = True
             
-            # Auto get new IP from proxy service before starting browser
+            # --- LOGIC LẤY PROXY VÀ ĐỢI ---
             if self.proxy_manager:
-                try:
-                    self.log("🔄 Getting new IP from proxy service...")
-                    proxy_data = self.proxy_manager.get_new_proxy()
-                    if proxy_data:
-                        from core.proxy_manager import KiotProxyManager, TMProxyManager
-                        if isinstance(self.proxy_manager, KiotProxyManager):
-                            new_proxy = self.proxy_manager.format_proxy_string(proxy_data, "http")
-                        elif isinstance(self.proxy_manager, TMProxyManager):
-                            new_proxy = self.proxy_manager.format_proxy_string(proxy_data, "https")
-                        else:
-                            new_proxy = self.proxy_manager.format_proxy_string(proxy_data)
-                        if new_proxy:
-                            self.proxy = new_proxy
-                            self.log(f"✅ Got new IP: {new_proxy[:50]}...")
-                        else:
-                            self.log("⚠️ Failed to format proxy. Running without proxy.")
-                            self.proxy = None
-                    else:
-                        self.log("⚠️ Failed to get proxy from service. Running without proxy.")
-                        self.proxy = None
-                except Exception as e:
-                    self.log(f"⚠️ Error getting proxy from service: {e}. Running without proxy.")
-                    self.proxy = None
-            
-            # Callback to handle proxy failure
-            def on_proxy_failed(profile_id, old_proxy):
-                """Callback when proxy fails - try to get new proxy from service"""
-                if self.proxy_manager:
-                    try:
-                        self.log(f"🔄 Proxy failed, trying to get new proxy from service...")
-                        proxy_data = self.proxy_manager.get_new_proxy()
-                        if proxy_data:
-                            from core.proxy_manager import KiotProxyManager, TMProxyManager
-                            if isinstance(self.proxy_manager, KiotProxyManager):
-                                new_proxy = self.proxy_manager.format_proxy_string(proxy_data, "http")
-                            elif isinstance(self.proxy_manager, TMProxyManager):
-                                new_proxy = self.proxy_manager.format_proxy_string(proxy_data, "https")
-                            else:
-                                new_proxy = self.proxy_manager.format_proxy_string(proxy_data)
-                            if new_proxy:
-                                self.proxy = new_proxy
-                                self.log(f"✅ Got new proxy: {new_proxy[:50]}...")
-                                return new_proxy
-                    except Exception as e:
-                        self.log(f"Error getting new proxy: {e}")
-                return None
-            
+                self.status_signal.emit("Lấy Proxy...")
+                new_proxy = self._get_valid_proxy()
+                if new_proxy:
+                    self.proxy = new_proxy
+                else:
+                    self.log("⚠️ Không lấy được proxy, sẽ chạy với IP hiện có hoặc không proxy.")
+
+            # Sau khi đã có proxy (hoặc đã đợi xong), mới mở trình duyệt
             success, msg = self.browser_manager.start_browser(
                 self.profile_id, 
                 proxy=self.proxy, 
@@ -385,7 +243,7 @@ class ClickAdsWorker(QThread):
                 window_args=self.window_args,
                 profile_name=self.profile_name,
                 proxy_service_config=self.proxy_service_config,
-                on_proxy_failed=on_proxy_failed
+                on_proxy_failed=None # Bỏ callback cũ để tránh loop phức tạp
             )
             
             if not success:
