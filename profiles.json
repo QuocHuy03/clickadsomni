@@ -6,8 +6,8 @@
   },
   "count": 3,
   "proxies": {
-    "1": "tmproxyaIs7z:RpFN6Z0l9V@123.20.102.36:40075",
-    "2": "tmproxyWWS0c:hzJpWRcvS9@116.109.24.185:43961",
+    "1": "",
+    "2": "",
     "3": ""
   },
   "cookies": {
@@ -18,17 +18,17 @@
   "proxy_services": {
     "1": {
       "type": "TMProxy",
-      "api_key": "e93358e3b014fff00311a2504b7cf06b",
-      "location_id": 9,
-      "location_name": "9. TP Ho Chi Minh (Thread: Very High)",
+      "api_key": "",
+      "location_id": 0,
+      "location_name": "Random (0)",
       "isp_id": 0,
       "isp_name": "Random (0)"
     },
     "2": {
       "type": "TMProxy",
-      "api_key": "e05929a5ee9c1dbe06849150cbd82128",
-      "location_id": 9,
-      "location_name": "9. TP Ho Chi Minh (Thread: Very High)",
+      "api_key": "",
+      "location_id": 0,
+      "location_name": "Random (0)",
       "isp_id": 0,
       "isp_name": "Random (0)"
     }
@@ -39,7 +39,7 @@
   "schedule_time": "09:00",
   "schedule_daily": true,
   "schedule_last_run": null,
-  "click_ads_data": "PROFILE_NAME|https://❌ 401\nhuydev|https://❌ 401\nChrome 1768981986175|https://❌ 401\nChrome 1768981986176|https://❌ 401\nChrome 1768981986175|https://❌ 401\nChrome 1768981986175|https://❌ 401\nChrome 1768981986172|https://❌ 401",
+  "click_ads_data": "Vinfast bình chánh|Vinfast-binhchanh.vn",
   "click_ads_settings": {
     "device_type": "Mobile",
     "scroll_duration": 10,
@@ -49,11 +49,13 @@
     "max_retry_on_error": 3,
     "auto_rotate_on_proxy_error": true,
     "restart_mode": "After list complete / Sau khi hết list",
-    "restart_interval_minutes": 5
+    "restart_interval_minutes": 5,
+    "enable_form_fill": true,
+    "enable_zalo_click": true
   },
-  "google_sheet_id": "1w6M08mavMN8jTzr4J12lnmcTxXgAkQCNdfTUmEh6Vn0",
-  "google_worksheet_name": "KEY!A1:B100",
-  "google_sheets_auto_refresh": true,
+  "google_sheet_id": "",
+  "google_worksheet_name": "",
+  "google_sheets_auto_refresh": false,
   "google_sheets_refresh_interval": 1,
   "capsolver_api_key": "CAP-5016D3D16B9EA5B0FAD875B86AFE89A8A9F875D0CA1F378848BB392E1D0E6CBA",
   "proxy_service_type": "KiotProxy",

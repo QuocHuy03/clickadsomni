@@ -446,10 +446,17 @@ class ClickAdsWorker(QThread):
                             if not search_box.is_visible():
                                 search_box = page.locator('input[name="q"]').first
                     else:
-                        # Mobile mode: Use CSS selectors
-                        search_box = page.locator('textarea[name="q"]').first
+                        # Mobile mode: Use CSS selectors with :visible to ensure we get the interacting element
+                        # Mobile Google often has a hidden input and a visible one (overlay)
+                        search_box = page.locator('textarea[name="q"]:visible').first
                         if not search_box.is_visible():
-                            search_box = page.locator('input[name="q"]').first
+                            search_box = page.locator('input[name="q"]:visible').first
+                        
+                        # Fallback if specific visible check fails (e.g. animation timing)
+                        if not search_box.is_visible():
+                             search_box = page.locator('textarea[name="q"]').first
+                             if not search_box.is_visible():
+                                 search_box = page.locator('input[name="q"]').first
                     
                     if search_box.is_visible():
                         # Type keyword like a human - character by character
@@ -863,6 +870,13 @@ class ClickAdsWorker(QThread):
             try:
                 self.log(f"Typing timeout, using fill() method instead...")
                 search_box.fill(text, timeout=typing_timeout)
+                # Dispatch events to ensure UI reacts
+                try:
+                    search_box.dispatch_event("input")
+                    search_box.dispatch_event("change")
+                    # Try pressing end to move cursor, might help trigger logic
+                    search_box.press("End") 
+                except: pass
                 self.log(f"Successfully filled keyword using fill() method")
             except Exception as fill_error:
                 self.log(f"Error filling keyword: {fill_error}")
@@ -870,6 +884,10 @@ class ClickAdsWorker(QThread):
             # Fallback to simple fill if typing fails for other reasons
             try:
                 search_box.fill(text, timeout=typing_timeout)
+                try:
+                    search_box.dispatch_event("input")
+                    search_box.dispatch_event("change")
+                except: pass
                 self.log(f"Fell back to fill() method due to: {e}")
             except Exception as fill_error:
                 self.log(f"Error typing/filling keyword: {e}, fill error: {fill_error}")
@@ -1803,7 +1821,7 @@ class ClickAdsWorker(QThread):
         return False
 
     def _click_zalo_button(self, page):
-        """Click Zalo button if present"""
+        """Click Zalo button if present (Improved to handle new tabs)"""
         try:
             zalo_links = page.locator('a[href*="zalo.me"]').all()
             
@@ -1813,23 +1831,47 @@ class ClickAdsWorker(QThread):
             
             if visible_zalo:
                 target = random.choice(visible_zalo)
-                self.log("Found Zalo button! Clicking...")
+                href = target.get_attribute("href") or "zalo.me"
+                self.log(f"Found Zalo button ({href})! Clicking...")
                 
                 try:
                     target.scroll_into_view_if_needed()
                     self.interruptible_sleep(1)
                 except: pass
                 
+                # Check for target="_blank"
+                is_new_tab = False
                 try:
-                    if random.random() < 0.7:
-                        target.click()
+                     tgt = target.get_attribute("target")
+                     if tgt and "_blank" in tgt:
+                         is_new_tab = True
+                except: pass
+
+                try:
+                    if is_new_tab:
+                         # Capture new page if it opens
+                         try:
+                             with page.context.expect_page(timeout=5000) as new_page_info:
+                                 target.click()
+                             new_page = new_page_info.value
+                             # self.log(f"Zalo opened in new tab. Closing it...")
+                             self.interruptible_sleep(2) # Let it load slightly
+                             new_page.close()
+                         except:
+                             # If expect_page times out, maybe it didn't open or was blocked
+                             self.log("Click performed (no new tab detected/caught).")
                     else:
-                        target.evaluate("el => el.click()")
+                        if random.random() < 0.7:
+                            target.click()
+                        else:
+                            target.evaluate("el => el.click()")
                     
                     self.action_signal.emit("Clicked Zalo")
-                    self.interruptible_sleep(3)
+                    self.interruptible_sleep(2)
                     return True
-                except: pass
+                except Exception as e:
+                    self.log(f"Error clicking Zalo: {e}")
+                    pass
         except: pass
         return False
 
