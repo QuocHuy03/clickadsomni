@@ -280,6 +280,29 @@ class MainWindow(QMainWindow):
         
         self.tabs.addTab(self.click_ads_tab, "Click Ads")
 
+        # ================== FORM AUTOMATION SETTINGS ==================
+        form_automation_group = QGroupBox("Form Automation / Tự Động Điền Form")
+        form_automation_layout = QVBoxLayout()
+        
+        # Checkbox: Enable Form Filling
+        self.enable_form_fill_check = QCheckBox("Enable Form Filling / Tự động điền Form (WPCF7)")
+        form_fill_enabled = self.click_ads_settings.get("enable_form_fill", False)
+        self.enable_form_fill_check.setChecked(form_fill_enabled)
+        form_automation_layout.addWidget(self.enable_form_fill_check)
+        
+        # Checkbox: Click Zalo
+        self.enable_zalo_click_check = QCheckBox("Click Zalo Button / Tự click nút Zalo")
+        zalo_click_enabled = self.click_ads_settings.get("enable_zalo_click", False)
+        self.enable_zalo_click_check.setChecked(zalo_click_enabled)
+        form_automation_layout.addWidget(self.enable_zalo_click_check)
+        
+        form_automation_info = QLabel("Note: Auto-fill Contact Form 7 popups with random VN data & click Zalo links.")
+        form_automation_info.setStyleSheet("color: gray; font-size: 9px; font-style: italic;")
+        form_automation_layout.addWidget(form_automation_info)
+        
+        form_automation_group.setLayout(form_automation_layout)
+        click_ads_layout.addWidget(form_automation_group)
+
 
 
         # ================== TAB 4: SETTINGS ==================
@@ -559,6 +582,11 @@ class MainWindow(QMainWindow):
         self.click_ads_settings["scroll_duration"] = self.scroll_duration_spin.value()
         self.click_ads_settings["restart_mode"] = self.restart_mode_combo.currentText()
         self.click_ads_settings["restart_interval_minutes"] = self.restart_interval_spin.value()
+        
+        # Save Form Automation Settings
+        self.click_ads_settings["enable_form_fill"] = self.enable_form_fill_check.isChecked()
+        self.click_ads_settings["enable_zalo_click"] = self.enable_zalo_click_check.isChecked()
+        
         self.save_data()
         self.log("Click Ads settings saved.")
     
@@ -1428,7 +1456,9 @@ class MainWindow(QMainWindow):
             proxy_service_config=proxy_service_config,
             max_retry_on_error=max_retry_on_error,
             restart_mode=restart_mode,
-            restart_interval_minutes=restart_interval_minutes
+            restart_interval_minutes=restart_interval_minutes,
+            enable_form_fill=self.click_ads_settings.get("enable_form_fill", False),
+            enable_zalo_click=self.click_ads_settings.get("enable_zalo_click", False)
         )
 
         worker.log_signal.connect(self.log)
