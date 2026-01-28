@@ -1025,13 +1025,13 @@ class MainWindow(QMainWindow):
         controls_layout.addWidget(btn)
         
         # Proxy Config Button
-        proxy_config_btn = QPushButton("Proxy Config")
+        proxy_config_btn = QPushButton("Config")
         proxy_config_btn.setStyleSheet("background-color: #FF9800; color: white; font-weight: bold; padding: 5px;")
         proxy_config_btn.clicked.connect(lambda checked, pid=int(profile_id): self.open_proxy_config_dialog(pid))
         controls_layout.addWidget(proxy_config_btn)
         
         # Delete Button
-        delete_btn = QPushButton("Delete")
+        delete_btn = QPushButton("Del")
         delete_btn.setStyleSheet("background-color: #f44336; color: white; font-weight: bold; padding: 5px;")
         delete_btn.clicked.connect(lambda checked, pid=int(profile_id): self.delete_profile(pid))
         controls_layout.addWidget(delete_btn)
@@ -1188,196 +1188,13 @@ class MainWindow(QMainWindow):
 
 
     def toggle_single_worker(self, profile_id):
-        if profile_id in self.workers and self.workers[profile_id].isRunning():
+        if str(profile_id) in self.workers and self.workers[str(profile_id)].isRunning():
             self.stop_single_worker(profile_id)
         else:
             self.start_single_worker(profile_id)
 
-    def start_single_worker(self, profile_id):
-        if str(profile_id) in self.workers and self.workers[str(profile_id)].isRunning():
-            return
-            
-        self.log(f"Starting Profile {profile_id}...")
-        
-        proxy = self.profile_proxies.get(str(profile_id), "")
-        cookie = self.profile_cookies.get(str(profile_id), "")
-        
-        if self.task_mode == "Click Ads":
-            # Start Click Ads Worker
-            data_list = self.click_ads_input.toPlainText()
-            device_type = self.click_ads_settings.get("device_type", "PC")
-            scroll_duration = self.click_ads_settings.get("scroll_duration", 10)
-            restart_mode = self.click_ads_settings.get("restart_mode", "After list complete / Sau khi hết list")
-            restart_interval_minutes = self.click_ads_settings.get("restart_interval_minutes", 60)
-            # Keep old params for backward compatibility (set to defaults)
-            max_captcha_before_restart = 999  # Disabled
-            max_clicks_before_restart = 999999  # Disabled
-            min_restart_interval = 0  # Disabled
-            max_retry_on_error = 3  # Keep for error handling
-            auto_rotate_on_proxy_error = False  # Disabled
-            
-            # Get profile name
-            profile_name = self.profile_names.get(str(profile_id), f"Profile {profile_id}")
-            
-            # Get proxy service config for this profile (profile-specific or global)
-            pid_str = str(profile_id)
-            profile_proxy_config = self.profile_proxy_services.get(pid_str, {})
-            if profile_proxy_config.get("type") == "TMProxy":
-                proxy_service_config = {
-                    "type": "TMProxy",
-                    "api_key": profile_proxy_config.get("api_key", ""),
-                    "location_id": profile_proxy_config.get("location_id", 0),
-                    "isp_id": profile_proxy_config.get("isp_id", 0)
-                }
-            else:
-                proxy_service_config = {
-                    "type": "TMProxy",
-                    "api_key": getattr(self, 'proxy_api_key', ''),
-                    "location_id": getattr(self, 'proxy_location_id', 0),
-                    "isp_id": getattr(self, 'proxy_isp_id', 0)
-                }
-            
-            # Debug: Check API key before passing to worker
-            print(f"[DEBUG MAINWINDOW] Starting worker for Profile {profile_id}. self.capsolver_api_key repr={repr(self.capsolver_api_key)}")
-            
-            worker = ClickAdsWorker(
-                profile_id=str(profile_id),
-                data_list=data_list,
-                device_type=device_type,
-                scroll_duration=scroll_duration,
-                proxy=proxy,
-                cookie=cookie,
-                window_args=self.profile_settings,
-                profile_name=profile_name,
-                capsolver_api_key=self.capsolver_api_key,
-                proxy_service_config=proxy_service_config,
-                max_captcha_before_restart=max_captcha_before_restart,
-                max_clicks_before_restart=max_clicks_before_restart,
-                min_restart_interval=min_restart_interval,
-                max_retry_on_error=max_retry_on_error,
-                auto_rotate_on_proxy_error=auto_rotate_on_proxy_error,
-                restart_mode=restart_mode,
-                restart_interval_minutes=restart_interval_minutes
-            )
-        else:
-            # Start Facebook Comment Worker (Original)
-            # Use Global or Profile-specific settings
-            group_list = self.group_list_data.split('\n')
-            if str(profile_id) in self.profile_groups_data:
-                 group_list = self.profile_groups_data[str(profile_id)].split('\n')
-            group_list = [g.strip() for g in group_list if g.strip()]
-            
-            fallback = self.comment_list_data.split('\n')
-            if str(profile_id) in self.profile_comments_data:
-                fallback = self.profile_comments_data[str(profile_id)].split('\n')
-            fallback = [c.strip() for c in fallback if c.strip()]
-            
-            keywords = self.keyword_list_data.split('\n')
-            if str(profile_id) in self.profile_keywords_data:
-                keywords = self.profile_keywords_data[str(profile_id)].split('\n')
-            keywords = [k.strip() for k in keywords if k.strip()]
-            
-            analyze_prompt = self.analyze_prompt_data
-            if str(profile_id) in self.profile_analyze_prompts_data and self.profile_analyze_prompts_data[str(profile_id)].strip():
-                analyze_prompt = self.profile_analyze_prompts_data[str(profile_id)]
-                
-            worker = AutomationWorker(
-                profile_id=str(profile_id),
-                api_key=self.api_key_input.text(),
-                group_list=group_list,
-                fallback_comments=fallback,
-                filtering_keywords=keywords,
-                proxy=proxy,
-                cookie=cookie,
-                window_args=self.profile_settings,
-                delay_range=[self.delay_min_spin.value(), self.delay_max_spin.value()],
-                comment_limit=self.comment_limit_spin.value(),
-                analyze_prompt=analyze_prompt,
-                daily_limit=self.daily_limit_spin.value()
-            )
-            
-        worker.log_signal.connect(self.log)
-        
-        # Connect status signal
-        worker.status_signal.connect(lambda s, r=int(profile_id)-1: self.update_status_cell(r, s))
-        worker.action_signal.connect(lambda s, r=int(profile_id)-1: self.update_action_cell(r, s))
-        
-        # Connect click tracking for history
-        if hasattr(worker, 'click_tracked'):
-            worker.click_tracked.connect(self.track_click)
-        
-        # Connect restart signal - auto restart when needed
-        if hasattr(worker, 'restart_needed'):
-            worker.restart_needed.connect(lambda pid: self.handle_worker_restart(pid))
-        
-        # Connect finished signal to cleanup
-        worker.finished.connect(lambda pid=str(profile_id): self.on_worker_finished(pid))
-        
-        self.workers[str(profile_id)] = worker
-        worker.start()
-        
-        # Update UI button to 'Stop'
-        try:
-             # Find the button in the table
-             # This is a bit hacky, but we can re-render row or just update button text
-             # Easier: Just reload row controls
-             self.render_row(int(profile_id) - 1)
-             
-             # But wait, self.render_row recreates widgets, which might break layout slightly or reset state?
-             # Actually render_row sets 'Start' button with connection. We need to chance it to Stop?
-             # The toggle_single_worker logic handles it if we just update the text.
-             # Let's access the cell widget
-             controls_widget = self.table.cellWidget(int(profile_id)-1, 5)
-             if controls_widget:
-                 btn = controls_widget.layout().itemAt(0).widget()
-                 btn.setText("Stop")
-                 btn.setStyleSheet("background-color: #f44336; color: white; font-weight: bold; padding: 5px;")
-        except:
-             pass
 
-    def stop_single_worker(self, profile_id):
-        if str(profile_id) in self.workers:
-            self.workers[str(profile_id)].stop()
-            # self.workers[str(profile_id)].wait() # Don't block UI
-            # self.on_worker_finished will handle cleanup
-    
-    def on_worker_finished(self, profile_id):
-        if profile_id in self.workers:
-            # Check if actually finished
-             if not self.workers[profile_id].isRunning():
-                 del self.workers[profile_id]
-        
-        # Update UI
-        try:
-             idx = int(profile_id) - 1
-             controls_widget = self.table.cellWidget(idx, 5)
-             if controls_widget:
-                 btn = controls_widget.layout().itemAt(0).widget()
-                 btn.setText("Start")
-                 btn.setStyleSheet("background-color: #4CAF50; color: white; font-weight: bold; padding: 5px;")
-                 
-             self.update_status_cell(idx, "Stopped")
-        except:
-             pass
 
-    def update_status_cell(self, row, text):
-        item = self.table.item(row, 1)
-        if item:
-            item.setText(text)
-            
-    def update_action_cell(self, row, text):
-        item = self.table.item(row, 2)
-        if item:
-            item.setText(text)
-
-    def start_all_workers(self):
-        for i in range(self.profile_count):
-            self.start_single_worker(i + 1)
-            time.sleep(1) # Stagger start
-
-    def stop_all_workers(self):
-        for pid in list(self.workers.keys()):
-            self.workers[pid].stop()
 
     def log(self, message):
         timestamp = datetime.datetime.now().strftime("%H:%M:%S")
@@ -1490,15 +1307,16 @@ class MainWindow(QMainWindow):
 
     def update_status(self, row, status):
         item = self.table.item(row, 1)
-        item.setText(status)
-        if status in ["Starting", "Initializing..."]:
-            item.setForeground(Qt.blue)
-        elif status == "Error":
-            item.setForeground(Qt.red)
-        elif status == "Stopped":
-            item.setForeground(Qt.gray)
-        else:
-            item.setForeground(Qt.darkGreen)
+        if item:
+            item.setText(status)
+            if status in ["Starting", "Initializing..."]:
+                item.setForeground(Qt.blue)
+            elif status == "Error":
+                item.setForeground(Qt.red)
+            elif status == "Stopped":
+                item.setForeground(Qt.gray)
+            else:
+                item.setForeground(Qt.darkGreen)
             
         # Update Toggle Button (Column 5 - first button in controls widget)
         controls_widget = self.table.cellWidget(row, 5)
@@ -1516,7 +1334,9 @@ class MainWindow(QMainWindow):
                         btn.setStyleSheet("background-color: #f44336; color: white; font-weight: bold; padding: 5px;")
 
     def update_action(self, row, action):
-        self.table.item(row, 2).setText(action)
+        item = self.table.item(row, 2)
+        if item:
+            item.setText(action)
 
     def on_worker_finished(self, row):
         self.update_status(row, "Stopped")

@@ -21,18 +21,18 @@ def main():
     app.setFont(font)
     
 # Authenticate user
-    # login_dialog = KeyLoginDialog(API_AUTH_ENDPOINT)
-    # if login_dialog.exec_() != QDialog.Accepted or not login_dialog.validated:
-    #     logger.warning("Authentication failed or cancelled")
-    #     sys.exit(0)
+    login_dialog = KeyLoginDialog(API_AUTH_ENDPOINT)
+    if login_dialog.exec_() != QDialog.Accepted or not login_dialog.validated:
+        logger.warning("Authentication failed or cancelled")
+        sys.exit(0)
     
     # Get authentication info
-    # key_info = login_dialog.key_info
-    # key = key_info.get("key")
-    # remaining = key_info.get("remaining", 0)
-    # device_id = get_device_id()[0]
+    key_info = login_dialog.key_info
+    key = key_info.get("key")
+    remaining = key_info.get("remaining", 0)
+    device_id = get_device_id()[0]
     
-    # logger.info(f"Authentication successful - Key: {key}, Device: {device_id}, Remaining: {remaining}")
+    logger.info(f"Authentication successful - Key: {key}, Device: {device_id}, Remaining: {remaining}")
     
     window = MainWindow()
     window.show()

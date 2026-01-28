@@ -188,6 +188,35 @@ class BrowserManager:
                     
                     print(f"[{profile_id}] Proxy configured: {proxy_host}:{proxy_port}")
             
+            # --- SUPPRESS PROTOCOL HANDLER DIALOGS & PERMISSIONS ---
+            # This prevents "Open Google Chrome?" dialogs for tel:, callto:, etc.
+            if 'protocol_handler' not in prefs:
+                prefs['protocol_handler'] = {}
+            
+            prefs['protocol_handler']['excluded_schemes'] = {
+                "tel": True,
+                "callto": True,
+                "mailto": True,
+                "skype": True,
+                "sms": True,
+                "market": True,
+                "intent": True,
+                "wtai": True
+            }
+            
+            # Suppress various permission prompts (Notifications, Geo, Media)
+            if 'profile' not in prefs: prefs['profile'] = {}
+            if 'managed_default_content_settings' not in prefs['profile']:
+                prefs['profile']['managed_default_content_settings'] = {}
+            
+            # 1=Allow, 2=Block
+            prefs['profile']['managed_default_content_settings'].update({
+                "notifications": 2,
+                "geolocation": 2,
+                "media_stream": 2,
+            })
+            # -----------------------------------------
+            
             # Inject Timezone
             if timezone_id:
                 prefs['gologin']['timezone'] = {"id": timezone_id, "fill_on_start": True}
@@ -341,16 +370,52 @@ class BrowserManager:
             # Get playwright instance
             playwright = self._get_playwright()
             
-            # Sử dụng tham số 'proxy' chính thức của Playwright
-            context = playwright.chromium.launch_persistent_context(
-                user_data_dir=profile_path,
-                executable_path=self.chrome_exe_path,
-                headless=False,
-                args=launch_args,
-                proxy=playwright_proxy,
-                user_agent=selected_ua if selected_ua else None,
-                no_viewport=True # Để Chrome tự nhận kích thước từ window-size args
-            )
+            # Check for device emulation request
+            device_descriptor = {}
+            use_emulation = False
+            
+            if window_args and window_args.get('device_name'):
+                device_name = window_args.get('device_name')
+                device_descriptor = playwright.devices.get(device_name)
+                if device_descriptor:
+                    print(f"[{profile_id}] Emulating Device: {device_name}")
+                    use_emulation = True
+                    # Remove keys that might not be valid for launch_persistent_context if any (e.g. default_browser_type)
+                    if 'default_browser_type' in device_descriptor:
+                        del device_descriptor['default_browser_type']
+            
+            # Prepare launch kwargs
+            launch_kwargs = {
+                "user_data_dir": profile_path,
+                "executable_path": self.chrome_exe_path,
+                "headless": False,
+                "args": launch_args,
+                "proxy": playwright_proxy,
+                "user_agent": selected_ua if selected_ua else None,
+                "no_viewport": True # Default to True (manual window size)
+            }
+            
+            # If emulating, merge device descriptor and adjust conflicting args
+            if use_emulation:
+                # Update kwargs with device settings (viewport, UA, scale factor, etc.)
+                launch_kwargs.update(device_descriptor)
+                
+                # Turn off no_viewport since device descriptor provides a viewport
+                if 'no_viewport' in launch_kwargs:
+                    del launch_kwargs['no_viewport']
+                    
+                # If device descriptor has UA, it overrides the fingerprint UA (unless we strictly want fingerprint)
+                # Usually if emulating a specific device, we want that device's UA.
+                # But if 'selected_ua' (from fingerprint) is present, we might want to keep it?
+                # User request implies using the device bundle. Let's prioritize device descriptor if it has UA.
+                # However, launch_kwargs.update already overwrote 'user_agent' if it was in device_descriptor.
+                
+                # Also, we might want/need to suppress explicit window-size arg if it conflicts, 
+                # but usually window-size sets the container, viewport sets the content. 
+                # Playwright Mobile emulation often works better if we don't force "--window-size" constraint strictly 
+                # or if we match it. But let's leave "--window-size" in args as it controls the OS window size.
+            
+            context = playwright.chromium.launch_persistent_context(**launch_kwargs)
             
             pages = context.pages
             print(f"[{profile_id}] Closing old tabs...")

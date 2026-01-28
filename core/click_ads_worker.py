@@ -279,6 +279,11 @@ class ClickAdsWorker(QThread):
                 self.status_signal.emit("Error")
                 return
             
+            try:
+                page.on("dialog", lambda dialog: dialog.dismiss())
+            except:
+                pass
+
             # --- IP Check ---
             self.log("Checking IP on time.gologin.com...")
             self.update_action("Checking IP")
@@ -431,41 +436,36 @@ class ClickAdsWorker(QThread):
                     if not self.is_page_valid(page):
                         break
                     
-                    search_box = None
-                    # Different selectors based on device type
-                    if self.device_type == "PC":
-                        # PC mode: Use xpath as specified
-                        try:
-                            search_box = page.locator('xpath=//textarea[@name="q"]').first
-                            if not search_box.is_visible():
-                                # Fallback to input if textarea not found
-                                search_box = page.locator('xpath=//input[@name="q"]').first
-                        except:
-                            # Fallback to CSS selector if xpath fails
-                            search_box = page.locator('textarea[name="q"]').first
-                            if not search_box.is_visible():
-                                search_box = page.locator('input[name="q"]').first
-                    else:
-                        # Mobile mode: Use CSS selectors with :visible to ensure we get the interacting element
-                        # Mobile Google often has a hidden input and a visible one (overlay)
-                        search_box = page.locator('textarea[name="q"]:visible').first
-                        if not search_box.is_visible():
-                            search_box = page.locator('input[name="q"]:visible').first
+                    self.log("Waiting for search box...")
+                    try:
+                        # Wait explicitly for the element to be visible and stable
+                        search_box_handle = page.wait_for_selector('textarea[name="q"], input[name="q"]', state="visible", timeout=15000)
                         
-                        # Fallback if specific visible check fails (e.g. animation timing)
-                        if not search_box.is_visible():
-                             search_box = page.locator('textarea[name="q"]').first
-                             if not search_box.is_visible():
-                                 search_box = page.locator('input[name="q"]').first
-                    
-                    if search_box.is_visible():
-                        # Type keyword like a human - character by character
-                        self._type_like_human(search_box, keyword)
-                        self.interruptible_sleep(random.uniform(0.5, 1.5))
-                        search_box.press('Enter')
-                        self.interruptible_sleep(random.uniform(3, 5))
-                    else:
-                        self.log("Could not find search box")
+                        if search_box_handle:
+                            self.log("Search box found. Clicking...")
+                            # Click to focus
+                            try:
+                                search_box_handle.click()
+                                self.interruptible_sleep(0.5)
+                            except:
+                                pass
+                            
+                            self.log(f"Typing keyword: {keyword}")
+                            # Type keyword directly
+                            search_box_handle.fill(keyword)
+                            self.interruptible_sleep(random.uniform(0.5, 1.0))
+                            search_box_handle.press('Enter')
+                            self.interruptible_sleep(random.uniform(3, 5))
+                            self.log("Search submitted.")
+                        else:
+                            self.log("Could not find search box (handle is None)")
+                            continue
+                            
+                    except Exception as e:
+                        if "timeout" in str(e).lower():
+                            self.log("Timed out waiting for search box.")
+                        else:
+                            self.log(f"Error finding search box: {e}")
                         continue
                         
                 except Exception as e:
@@ -528,9 +528,8 @@ class ClickAdsWorker(QThread):
                 if not self.is_page_valid(page):
                     break
                 
-                # 3. Analyze Ads - Check ALL domains, not just one
+                # 3. Analyze Ads - Check ALL targets (domains, xpaths, regex)
                 self.status_signal.emit("Scanning Ads...")
-                # 3. Scan for Ads with target domains
                 try:
                     self.log("Scanning for ads...")
                     self.update_action("Scanning Ads")
@@ -541,206 +540,173 @@ class ClickAdsWorker(QThread):
                         break
                     
                     clicks_made = 0
-                    max_clicks_per_search = len(domains)  # One click per domain
-                    clicked_domains = []  # Track which domains we've clicked
+                    max_clicks_per_search = len(domains)  # One click per target
+                    clicked_targets = []  # Track which targets we've clicked
                     
-                    # Different ad finding logic based on device type - completely separate
-                    if self.device_type == "PC":
-                        # PC mode: Use xpath as specified - NO fallback to mobile
-                        # Find ads using: //div[@role="region" and contains(@id, "ads")]//a[@data-pcu]
-                        ad_links = page.locator('xpath=//div[@role="region" and contains(@id, "ads")]//a[@data-pcu]').all()
-                        self.log(f"Found {len(ad_links)} ad links using PC xpath")
+                    # Standard Ad Finder (PC) - Base set of ad links to check for text/url matches
+                    # Ads usually in: //div[@role="region" and contains(@id, "ads")]//a or similar
+                    # We will also use specific XPaths if provided in the input
+                    
+                    found_something = False
+                    
+                    for target in domains:
+                        if not self.is_running or clicks_made >= max_clicks_per_search:
+                            break
+                        if target in clicked_targets:
+                            continue
+
+                        valid_link = None
+                        match_type = "standard"
                         
-                        for link in ad_links:
-                            if not self.is_running or clicks_made >= max_clicks_per_search:
-                                break
-                            
-                            # Check page validity in loop
-                            if not self.is_page_valid(page):
-                                break
+                        # --- 1. XPATH MATCHING ---
+                        if target.startswith("//") or target.lower().startswith("xpath="):
+                            xpath_selector = target
+                            if target.lower().startswith("xpath="):
+                                xpath_selector = target[6:] # Strip 'xpath='
                             
                             try:
-                                href = link.get_attribute("href") or ""
-                                data_pcu = link.get_attribute("data-pcu") or ""
-                                displayed_url = link.inner_text() or ""
-                                
-                                # Check if ANY domain matches
-                                valid_link = None
-                                matched_domain = None
-                                for domain in domains:
-                                    if domain in clicked_domains:
-                                        continue
-                                    if domain in href or domain in data_pcu or domain in displayed_url:
-                                        valid_link = link
-                                        matched_domain = domain
-                                        break
-                                
-                                if valid_link and matched_domain:
-                                    # Check page validity before clicking
-                                    if not self.is_page_valid(page):
-                                        break
-                                    
-                                    self.log(f"Found target ad for {matched_domain}")
-                                    self.update_action(f"Clicking Ad: {matched_domain}")
-                                    
-                                    # Scroll to element and click using Playwright
-                                    try:
-                                        valid_link.scroll_into_view_if_needed()
-                                        self.interruptible_sleep(random.uniform(0.5, 1.5))
-                                    except:
-                                        pass
-                                    
-                                    # Human-like click
-                                    if self._human_like_click(page, valid_link, "ad_link"):
-                                        clicks_made += 1
-                                    else:
-                                        # Fallback to simple click
-                                        try:
-                                            valid_link.click(timeout=5000)
-                                            clicks_made += 1
-                                        except:
-                                            pass
-                                    clicked_domains.append(matched_domain)
-                                    self.clicks_since_restart += 1
-                                    self.log(f"Clicked ad for {matched_domain} ({clicks_made}/{max_clicks_per_search}) [Total clicks: {self.clicks_since_restart}]")
-                                    
-                                    # Track ad click for history
-                                    self.click_tracked.emit(self.profile_id, matched_domain)
-                                    
-                                    # Check if we should restart after many clicks
-                                    if self.clicks_since_restart >= self.max_clicks_before_restart:
-                                        time_since_restart = time.time() - self.last_restart_time
-                                        if time_since_restart >= self.min_restart_interval:
-                                            self.log(f"🔄 Reached {self.clicks_since_restart} clicks. Restarting with new IP for better performance...")
-                                            if self.proxy_manager:
-                                                new_page = self._restart_browser_with_new_ip()
-                                                if new_page:
-                                                    page = new_page
-                                                    # Break out of ad loop and continue to next search
-                                                    clicks_made = max_clicks_per_search  # Force exit loop
-                                                    break
-                                                else:
-                                                    self.log("❌ Failed to restart browser. Stopping.")
-                                                    clicks_made = max_clicks_per_search
-                                                    break
-                                    
-                                    self.interruptible_sleep(random.uniform(2, 4))
-                                    
+                                self.log(f"Searching by XPath: {xpath_selector}")
+                                element = page.locator(f"xpath={xpath_selector}").first
+                                if element.is_visible():
+                                    valid_link = element
+                                    match_type = "xpath"
                             except Exception as e:
-                                if self._handle_proxy_error(e, "khi check ads"):
-                                    return  # Đã dừng worker
-                                error_msg = str(e).lower()
-                                if "closed" in error_msg or "target" in error_msg:
-                                    self.log("Browser/page closed during ad check. Stopping.")
-                                    break
-                                continue
-                    
-                    else:
-                        # Mobile mode: Use original CSS selectors - keep as is
-                        # Find ad elements using Playwright
-                        ad_elements = page.locator('[data-text-ad], [data-ved], div[data-async-context*="ads"]').all()
+                                self.log(f"XPath search error for '{target}': {e}")
                         
-                        for ad in ad_elements:
-                            if not self.is_running or clicks_made >= max_clicks_per_search: 
-                                break
+                        # --- 2. REGEX/TEXT MATCHING (on standard ad links) ---
+                        else:
+                            # Use regex if specified, otherwise string contains
+                            use_regex = target.lower().startswith("regex:")
+                            pattern = target[6:] if use_regex else None
                             
-                            # Check page validity in loop
-                            if not self.is_page_valid(page):
-                                break
+                            # Normalization for phone matching
+                            # Remove non-digits to compare numbers regardless of format (e.g. 090 123 vs 090123)
+                            target_normalized = re.sub(r'\D', '', target)
+                            is_phone_target = len(target_normalized) > 6 and not use_regex
                             
-                            try:
-                                # Extract links from ad element
-                                links = ad.locator("a").all()
-                                valid_link = None
-                                matched_domain = None
-                                
-                                for link in links:
-                                    # Check page validity before accessing link
-                                    if not self.is_page_valid(page):
-                                        break
+                            # Get all potential ad links to scan text/url
+                            # PC Ads Selector
+                            if self.device_type == "PC":
+                                ad_candidates = page.locator('xpath=//div[@role="region" and contains(@id, "ads")]//a').all()
+                                # Also check specifically for call buttons/links if it's a phone target
+                                if is_phone_target:
+                                    phone_links = page.locator('xpath=//a[starts-with(@href, "tel:")] | //a[contains(@href, "tel:")]').all()
+                                    ad_candidates.extend(phone_links)
+                            else:
+                                # Mobile Ads Selector - BROADER FALLBACK
+                                # Google selector structure changes frequently. 
+                                # We'll grab ALL links in the main content area and let the text matching filter them.
+                                ad_candidates = page.locator('xpath=//div[@id="main"]//a | //div[@role="main"]//a | //div[contains(@class, "ad")]//a').all()
+                                # Also check specifically for call buttons/links if it's a phone target
+                                if is_phone_target:
+                                    phone_links = page.locator('xpath=//a[starts-with(@href, "tel:")] | //a[contains(@href, "tel:")]').all()
+                                    ad_candidates.extend(phone_links)
+
+                            for link in ad_candidates:
+                                try:
+                                    if not link.is_visible(): continue
                                     
-                                    try:
-                                        href = link.get_attribute("href") or ""
-                                        data_pcu = link.get_attribute("data-pcu") or ""
-                                        displayed_url = link.inner_text() or ""
-                                        
-                                        # Check if ANY domain matches
-                                        for domain in domains:
-                                            if domain in clicked_domains:
-                                                continue
-                                            if domain in href or domain in data_pcu or domain in displayed_url:
+                                    # Get content
+                                    href = link.get_attribute("href") or ""
+                                    data_pcu = link.get_attribute("data-pcu") or ""
+                                    inner_text = link.inner_text() or ""
+                                    aria_label = link.get_attribute("aria-label") or ""
+                                    
+                                    # Combine all text for searching
+                                    full_text_to_check = f"{href} {data_pcu} {inner_text} {aria_label}"
+                                    
+                                    if use_regex:
+                                        if re.search(pattern, full_text_to_check, re.IGNORECASE):
+                                            valid_link = link
+                                            match_type = "regex"
+                                            break
+                                    elif is_phone_target:
+                                        # Phone Matching Logic
+                                        # 1. Check if it's a direct tel: link matching the number
+                                        if href.startswith("tel:"):
+                                            href_digits = re.sub(r'\D', '', href)
+                                            if target_normalized in href_digits:
                                                 valid_link = link
-                                                matched_domain = domain
+                                                match_type = "phone_protocol"
                                                 break
                                         
-                                        if valid_link:
+                                        # 2. Check if the text content contains the digits sequence
+                                        full_text_digits = re.sub(r'\D', '', full_text_to_check)
+                                        if target_normalized in full_text_digits:
+                                             valid_link = link
+                                             match_type = "phone_text"
+                                             break
+                                             
+                                    else:
+                                        # Simple text match (case insensitive)
+                                        if target.lower() in full_text_to_check.lower():
+                                            valid_link = link
+                                            match_type = "text"
                                             break
-                                    except Exception as e:
-                                        if "closed" in str(e).lower() or "target" in str(e).lower():
-                                            raise
-                                        continue
+                                except:
+                                    continue
+                        
+                        # --- EXECUTE CLICK ---
+                        if valid_link:
+                            # Check page validity before clicking
+                            if not self.is_page_valid(page):
+                                break
+                            
+                            self.log(f"Found target match ({match_type}): {target}")
+                            self.update_action(f"Clicking: {target}")
+                            
+                            # Scroll to element
+                            try:
+                                valid_link.scroll_into_view_if_needed()
+                                self.interruptible_sleep(random.uniform(0.5, 1.5))
+                            except:
+                                pass
+                            
+                            # Human-like click
+                            clicked_success = False
+                            if self._human_like_click(page, valid_link, "ad_link"):
+                                clicks_made += 1
+                                clicked_targets.append(target)
+                                found_something = True
+                                clicked_success = True
                                 
-                                if valid_link and matched_domain:
-                                    # Check page validity before clicking
-                                    if not self.is_page_valid(page):
-                                        break
-                                    
-                                    self.log(f"Found target ad for {matched_domain}")
-                                    self.update_action(f"Clicking Ad: {matched_domain}")
-                                    
-                                    # Scroll to element and click using Playwright
+                                # Track click only if it's a domain-like target (for history)
+                                if hasattr(self, 'click_tracked'):
+                                    self.click_tracked.emit(self.profile_id, target)
+                            else:
+                                # Fallback
+                                try:
+                                    valid_link.click(timeout=5000)
+                                    clicks_made += 1
+                                    clicked_targets.append(target)
+                                    found_something = True
+                                    clicked_success = True
+                                    if hasattr(self, 'click_tracked'):
+                                        self.click_tracked.emit(self.profile_id, target)
+                                except:
+                                    pass
+                            
+                            # IMMEDIATE DISMISSAL of "Open App" dialogs
+                            # Press Escape multiple times immediately after click to close native dialogs
+                            if clicked_success:
+                                for _ in range(4):
                                     try:
-                                        valid_link.scroll_into_view_if_needed()
-                                        self.interruptible_sleep(random.uniform(0.5, 1.5))
+                                        page.keyboard.press("Escape")
+                                        self.interruptible_sleep(0.2)
                                     except:
                                         pass
-                                    
-                                    # Human-like click
-                                    if self._human_like_click(page, valid_link, "ad_link"):
-                                        clicks_made += 1
-                                    else:
-                                        # Fallback to simple click
-                                        try:
-                                            valid_link.click(timeout=5000)
-                                            clicks_made += 1
-                                        except:
-                                            pass
-                                    clicked_domains.append(matched_domain)
-                                    self.clicks_since_restart += 1
-                                    self.log(f"Clicked ad for {matched_domain} ({clicks_made}/{max_clicks_per_search}) [Total clicks: {self.clicks_since_restart}]")
-                                    
-                                    # Track ad click for history
-                                    self.click_tracked.emit(self.profile_id, matched_domain)
-                                    
-                                    # Check if we should restart after many clicks
-                                    if self.clicks_since_restart >= self.max_clicks_before_restart:
-                                        time_since_restart = time.time() - self.last_restart_time
-                                        if time_since_restart >= self.min_restart_interval:
-                                            self.log(f"🔄 Reached {self.clicks_since_restart} clicks. Restarting with new IP for better performance...")
-                                            if self.proxy_manager:
-                                                new_page = self._restart_browser_with_new_ip()
-                                                if new_page:
-                                                    page = new_page
-                                                    # Break out of ad loop and continue to next search
-                                                    clicks_made = max_clicks_per_search  # Force exit loop
-                                                    break
-                                                else:
-                                                    self.log("❌ Failed to restart browser. Stopping.")
-                                                    clicks_made = max_clicks_per_search
-                                                    break
-                                    
-                                    self.interruptible_sleep(random.uniform(2, 4))
-                                    
-                            except Exception as e:
-                                if self._handle_proxy_error(e, "khi check ads (mobile)"):
-                                    return  # Đã dừng worker
-                                error_msg = str(e).lower()
-                                if "closed" in error_msg or "target" in error_msg:
-                                    self.log("Browser/page closed during ad check. Stopping.")
-                                    break
-                                # Don't print every error, just continue
-                                continue
                             
+                            # Wait after click
+                            self.interruptible_sleep(random.uniform(2, 4))
+                            
+                            # If we clicked, we might have navigated away or opened a popup
+                            # For Phone numbers (tel:), it might just open a dialog.
+                            # We should check if we are still on the same page or if we need to return
+                    
+                    if not found_something:
+                         self.log("No matching ads found for scanned targets.")
+
+
                 except Exception as e:
                     if self._handle_proxy_error(e, "khi scan ads"):
                         return  # Đã dừng worker
@@ -752,7 +718,7 @@ class ClickAdsWorker(QThread):
                 
                 # 4. Browse (scroll + random click)
                 if clicks_made > 0:
-                    self.log(f"Clicked {clicks_made} different domain(s): {', '.join(clicked_domains)}")
+                    self.log(f"Clicked {clicks_made} different domain(s): {', '.join(clicked_targets)}")
                     self.status_signal.emit("Browsing Site...")
                     self.perform_random_scrolls_and_clicks(page)
                     
@@ -812,58 +778,14 @@ class ClickAdsWorker(QThread):
             search_box.fill("", timeout=typing_timeout)
             self.interruptible_sleep(random.uniform(0.1, 0.3))
             
-            # Type character by character
-            typed_text = ""
-            i = 0
+            # Type text using Playwright's native type with delay
+            # This is much smoother and faster than python-side looping
+            # Random delay between key presses (50ms - 150ms)
+            delay_ms = random.randint(50, 150)
+            search_box.type(text, delay=delay_ms, timeout=typing_timeout)
             
-            while i < len(text) and self.is_running:
-                char = text[i]
-                
-                # 10-15% chance of making a typo (wrong character) - but not on first or last character
-                if random.random() < 0.12 and len(typed_text) > 0 and i < len(text) - 1 and char != ' ':
-                    # Make a typo: type a wrong character (adjacent key on keyboard)
-                    # Common typos: adjacent keys
-                    adjacent_keys = {
-                        'a': 's', 's': 'a', 'd': 's', 'f': 'd', 'g': 'f',
-                        'q': 'w', 'w': 'q', 'e': 'w', 'r': 'e', 't': 'r',
-                        'z': 'x', 'x': 'z', 'c': 'x', 'v': 'c', 'b': 'v',
-                        '1': '2', '2': '1', '3': '2', '4': '3', '5': '4'
-                    }
-                    
-                    wrong_char = adjacent_keys.get(char.lower(), char)
-                    if char.isupper():
-                        wrong_char = wrong_char.upper()
-                    
-                    # Type wrong character with delay
-                    search_box.type(wrong_char, delay=random.randint(50, 120), timeout=typing_timeout)
-                    typed_text += wrong_char
-                    self.interruptible_sleep(random.uniform(0.1, 0.25))
-                    
-                    # Realize mistake and backspace
-                    search_box.press('Backspace', timeout=typing_timeout)
-                    typed_text = typed_text[:-1]
-                    self.interruptible_sleep(random.uniform(0.15, 0.35))
-                    
-                    # Continue with correct character
-                    search_box.type(char, delay=random.randint(50, 120), timeout=typing_timeout)
-                    typed_text += char
-                else:
-                    # Type correct character with variable delay (50-150ms per character)
-                    search_box.type(char, delay=random.randint(50, 150), timeout=typing_timeout)
-                    typed_text += char
-                
-                # Variable delay between keystrokes
-                if char == ' ':
-                    # Longer pause between words (200-500ms)
-                    self.interruptible_sleep(random.uniform(0.2, 0.5))
-                elif char in ',.!?':
-                    # Pause after punctuation (150-300ms)
-                    self.interruptible_sleep(random.uniform(0.15, 0.3))
-                else:
-                    # Small random pause between characters (0-50ms) - type() already has delay
-                    self.interruptible_sleep(random.uniform(0.01, 0.05))
-                
-                i += 1
+            # Add a small random pause at the end
+            self.interruptible_sleep(random.uniform(0.1, 0.3))
                 
         except PlaywrightTimeoutError as e:
             # Fallback to simple fill if typing times out
@@ -1368,6 +1290,23 @@ class ClickAdsWorker(QThread):
             # Calculate center point of element
             center_x = box['x'] + box['width'] / 2
             center_y = box['y'] + box['height'] / 2
+            
+            # Check if Mobile device - use Touchscreen if so
+            if self.device_type == "Mobile":
+                # For mobile, we just tap roughly in the center (with small offset)
+                # No mouse movement trace as mobile doesn't have a cursor
+                
+                # Small random offset
+                offset_x = random.uniform(-10, 10)
+                offset_y = random.uniform(-10, 10)
+                target_x = center_x + offset_x
+                target_y = center_y + offset_y
+                
+                # Tap
+                page.touchscreen.tap(target_x, target_y)
+                return True
+            
+            # For PC: Move mouse in a curved path (more human-like)
             
             # Add small random offset to center (humans don't click exactly center)
             # Offset range: -5 to +5 pixels

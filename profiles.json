@@ -6,8 +6,8 @@
   },
   "count": 3,
   "proxies": {
-    "1": "",
-    "2": "",
+    "1": "tmproxy7ZcPy:9aOdXKLkEU@113.173.104.32:45723",
+    "2": "tmproxyoysPT:MA9PU42DpE@113.173.106.142:33569",
     "3": ""
   },
   "cookies": {
@@ -18,17 +18,17 @@
   "proxy_services": {
     "1": {
       "type": "TMProxy",
-      "api_key": "",
-      "location_id": 0,
-      "location_name": "Random (0)",
+      "api_key": "f6a07023b90089e045231d8b749135b3",
+      "location_id": 9,
+      "location_name": "9. TP Ho Chi Minh (Thread: Very High)",
       "isp_id": 0,
       "isp_name": "Random (0)"
     },
     "2": {
       "type": "TMProxy",
-      "api_key": "",
-      "location_id": 0,
-      "location_name": "Random (0)",
+      "api_key": "faa3af3f246c6522fb81d9e870a758ee",
+      "location_id": 9,
+      "location_name": "9. TP Ho Chi Minh (Thread: Very High)",
       "isp_id": 0,
       "isp_name": "Random (0)"
     }
@@ -39,7 +39,7 @@
   "schedule_time": "09:00",
   "schedule_daily": true,
   "schedule_last_run": null,
-  "click_ads_data": "Vinfast bình chánh|Vinfast-binhchanh.vn",
+  "click_ads_data": "vinfast bình chánh|https://www.vinfast-hcmc.com\nvinfast bình chánh| https://www.vinfastautosg.com.vn\nvinfast quốc lộ 50|https://vinfastautosg.com.vn",
   "click_ads_settings": {
     "device_type": "Mobile",
     "scroll_duration": 10,
