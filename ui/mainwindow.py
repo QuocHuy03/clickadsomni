@@ -6,7 +6,6 @@ from PyQt5.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
 from PyQt5.QtCore import pyqtSlot, Qt, QTimer
 
 from core.click_ads_worker import ClickAdsWorker
-from core.google_sheets import GoogleSheetsClient
 import datetime
 import json
 import os
@@ -33,6 +32,10 @@ class MainWindow(QMainWindow):
             "restart_mode": "After list complete / Sau khi hết list",
             "restart_interval_minutes": 60
         })
+        # Remove deprecated settings
+        for key in ["enable_form_fill", "enable_zalo_click"]:
+            if key in self.click_ads_settings:
+                del self.click_ads_settings[key]
         
         self.ui_lang = data.get("ui_lang", "English")
         self.name_lang = data.get("name_lang", "English")
@@ -51,13 +54,6 @@ class MainWindow(QMainWindow):
         self.proxy_location_id = data.get("proxy_location_id", 0)
         self.proxy_isp_id = data.get("proxy_isp_id", 0)
         
-        # Google Sheets settings
-        self.google_sheet_id = data.get("google_sheet_id", "")
-        self.google_worksheet_name = data.get("google_worksheet_name", "")
-        self.google_sheets_auto_refresh = data.get("google_sheets_auto_refresh", False)
-        self.google_sheets_refresh_interval = data.get("google_sheets_refresh_interval", 5)
-
-
         # Central Widget
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
@@ -133,71 +129,6 @@ class MainWindow(QMainWindow):
         self.click_ads_input.setPlaceholderText("keyword|https://domain.com\nkeyword2|https://domain2.com")
         self.click_ads_input.setText(self.click_ads_data)
         click_ads_layout.addWidget(self.click_ads_input)
-        
-        # Google Sheets Integration
-        google_sheets_group = QGroupBox("Google Sheets Integration / Tích Hợp Google Sheets")
-        google_sheets_layout = QVBoxLayout()
-        
-        # Sheet ID input
-        sheet_id_layout = QHBoxLayout()
-        sheet_id_label = QLabel("Sheet ID:")
-        sheet_id_layout.addWidget(sheet_id_label)
-        self.sheet_id_input = QLineEdit()
-        self.sheet_id_input.setPlaceholderText("Enter Google Sheet ID (from URL)")
-        # Load saved sheet ID if exists
-        self.sheet_id_input.setText(self.google_sheet_id)
-        sheet_id_layout.addWidget(self.sheet_id_input)
-        google_sheets_layout.addLayout(sheet_id_layout)
-        
-        # Worksheet name (optional)
-        worksheet_layout = QHBoxLayout()
-        worksheet_label = QLabel("Worksheet Name (optional):")
-        worksheet_layout.addWidget(worksheet_label)
-        self.worksheet_name_input = QLineEdit()
-        self.worksheet_name_input.setPlaceholderText("Leave empty for first sheet")
-        self.worksheet_name_input.setText(self.google_worksheet_name)
-        worksheet_layout.addWidget(self.worksheet_name_input)
-        google_sheets_layout.addLayout(worksheet_layout)
-        
-        # Get button and status
-        get_button_layout = QHBoxLayout()
-        self.get_sheets_btn = QPushButton("Get Data from Google Sheets / Lấy Dữ Liệu")
-        self.get_sheets_btn.setStyleSheet("background-color: #2196F3; color: white; font-weight: bold; padding: 8px;")
-        self.get_sheets_btn.clicked.connect(self.fetch_google_sheets_data)
-        get_button_layout.addWidget(self.get_sheets_btn)
-        get_button_layout.addStretch()
-        google_sheets_layout.addLayout(get_button_layout)
-        
-        # Auto-refresh settings
-        auto_refresh_layout = QHBoxLayout()
-        self.auto_refresh_check = QCheckBox("Auto Refresh / Tự Động Cập Nhật")
-        self.auto_refresh_check.setChecked(self.google_sheets_auto_refresh)
-        self.auto_refresh_check.stateChanged.connect(self.on_auto_refresh_changed)
-        auto_refresh_layout.addWidget(self.auto_refresh_check)
-        
-        refresh_interval_label = QLabel("Interval (minutes) / Khoảng thời gian (phút):")
-        auto_refresh_layout.addWidget(refresh_interval_label)
-        self.refresh_interval_spin = QSpinBox()
-        self.refresh_interval_spin.setRange(1, 60)
-        self.refresh_interval_spin.setValue(self.google_sheets_refresh_interval)
-        self.refresh_interval_spin.valueChanged.connect(self.on_refresh_interval_changed)
-        auto_refresh_layout.addWidget(self.refresh_interval_spin)
-        auto_refresh_layout.addStretch()
-        google_sheets_layout.addLayout(auto_refresh_layout)
-        
-        # Status label
-        self.sheets_status_label = QLabel("Ready / Sẵn sàng")
-        self.sheets_status_label.setStyleSheet("color: gray; font-size: 9px;")
-        google_sheets_layout.addWidget(self.sheets_status_label)
-        
-        # Info label
-        info_label = QLabel("Note: Make sure your Google Sheet is public or shared with 'Anyone with the link can view'")
-        info_label.setStyleSheet("color: #666; font-size: 9px; font-style: italic;")
-        info_label.setWordWrap(True)
-        google_sheets_layout.addWidget(info_label)
-        
-        google_sheets_group.setLayout(google_sheets_layout)
-        click_ads_layout.addWidget(google_sheets_group)
         
         # Settings
         click_settings_group = QGroupBox("Click Ads Settings")
@@ -279,31 +210,6 @@ class MainWindow(QMainWindow):
         click_ads_layout.addWidget(self.save_click_ads_btn)
         
         self.tabs.addTab(self.click_ads_tab, "Click Ads")
-
-        # ================== FORM AUTOMATION SETTINGS ==================
-        form_automation_group = QGroupBox("Form Automation / Tự Động Điền Form")
-        form_automation_layout = QVBoxLayout()
-        
-        # Checkbox: Enable Form Filling
-        self.enable_form_fill_check = QCheckBox("Enable Form Filling / Tự động điền Form (WPCF7)")
-        form_fill_enabled = self.click_ads_settings.get("enable_form_fill", False)
-        self.enable_form_fill_check.setChecked(form_fill_enabled)
-        form_automation_layout.addWidget(self.enable_form_fill_check)
-        
-        # Checkbox: Click Zalo
-        self.enable_zalo_click_check = QCheckBox("Click Zalo Button / Tự click nút Zalo")
-        zalo_click_enabled = self.click_ads_settings.get("enable_zalo_click", False)
-        self.enable_zalo_click_check.setChecked(zalo_click_enabled)
-        form_automation_layout.addWidget(self.enable_zalo_click_check)
-        
-        form_automation_info = QLabel("Note: Auto-fill Contact Form 7 popups with random VN data & click Zalo links.")
-        form_automation_info.setStyleSheet("color: gray; font-size: 9px; font-style: italic;")
-        form_automation_layout.addWidget(form_automation_info)
-        
-        form_automation_group.setLayout(form_automation_layout)
-        click_ads_layout.addWidget(form_automation_group)
-
-
 
         # ================== TAB 4: SETTINGS ==================
         self.settings_tab = QWidget()
@@ -496,15 +402,6 @@ class MainWindow(QMainWindow):
         self.schedule_timer.timeout.connect(self.check_schedule)
         self.schedule_timer.start(60000)  # Check every minute
         
-        # Initialize Google Sheets Auto-Refresh Timer
-        self.sheets_refresh_timer = QTimer()
-        self.sheets_refresh_timer.timeout.connect(self.auto_refresh_google_sheets)
-        if self.google_sheets_auto_refresh:
-            interval_ms = self.google_sheets_refresh_interval * 60 * 1000  # Convert minutes to milliseconds
-            self.sheets_refresh_timer.start(interval_ms)
-            self.log(f"Auto-refresh Google Sheets enabled: every {self.google_sheets_refresh_interval} minutes")
-
-        
         self.update_ui_text()
         self.update_schedule_status()
         self.update_help_text()
@@ -555,10 +452,7 @@ class MainWindow(QMainWindow):
                 "schedule_last_run": getattr(self, "schedule_last_run", None),
                 "click_ads_data": self.click_ads_data,
                 "click_ads_settings": self.click_ads_settings,
-                "google_sheet_id": getattr(self, 'sheet_id_input', None) and self.sheet_id_input.text() or "",
-                "google_worksheet_name": getattr(self, 'worksheet_name_input', None) and self.worksheet_name_input.text() or "",
-                "google_sheets_auto_refresh": getattr(self, 'auto_refresh_check', None) and self.auto_refresh_check.isChecked() or False,
-                "google_sheets_refresh_interval": getattr(self, 'refresh_interval_spin', None) and self.refresh_interval_spin.value() or 5,
+                "click_ads_settings": self.click_ads_settings,
                 "capsolver_api_key": self.capsolver_api_key_input.text(),
                 "proxy_service_type": self.proxy_service_type,
                 "proxy_api_key": self.proxy_api_key,
@@ -583,159 +477,9 @@ class MainWindow(QMainWindow):
         self.click_ads_settings["restart_mode"] = self.restart_mode_combo.currentText()
         self.click_ads_settings["restart_interval_minutes"] = self.restart_interval_spin.value()
         
-        # Save Form Automation Settings
-        self.click_ads_settings["enable_form_fill"] = self.enable_form_fill_check.isChecked()
-        self.click_ads_settings["enable_zalo_click"] = self.enable_zalo_click_check.isChecked()
-        
         self.save_data()
         self.log("Click Ads settings saved.")
     
-    def fetch_google_sheets_data(self):
-        """Fetch data from Google Sheets and populate the input area"""
-        sheet_id = self.sheet_id_input.text().strip()
-        
-        if not sheet_id:
-            QMessageBox.warning(self, "Error", "Please enter a Google Sheet ID")
-            self.sheets_status_label.setText("Error: Sheet ID required / Lỗi: Cần Sheet ID")
-            self.sheets_status_label.setStyleSheet("color: red; font-size: 9px;")
-            return
-        
-        # Get worksheet name (optional) - can be just name or range like "KEY!A1:B100"
-        worksheet_name = self.worksheet_name_input.text().strip()
-        if not worksheet_name:
-            worksheet_name = None
-        
-        try:
-            self.sheets_status_label.setText("Connecting... / Đang kết nối...")
-            self.sheets_status_label.setStyleSheet("color: blue; font-size: 9px;")
-            self.get_sheets_btn.setEnabled(False)
-            
-            # Initialize Google Sheets client (no credentials needed)
-            client = GoogleSheetsClient()
-            
-            # Get keyword-domain pairs
-            pairs = client.get_keyword_domain_pairs(sheet_id, worksheet_name)
-            
-            if not pairs:
-                QMessageBox.warning(self, "Warning", "No data found in the sheet. Please check:\n"
-                                    "- Column A contains KEYWORD\n"
-                                    "- Column B contains DOMAIN\n"
-                                    "- Sheet is public or shared with 'Anyone with the link can view'")
-                self.sheets_status_label.setText("No data found / Không tìm thấy dữ liệu")
-                self.sheets_status_label.setStyleSheet("color: orange; font-size: 9px;")
-                self.get_sheets_btn.setEnabled(True)
-                return
-            
-            # Format data as "keyword|domain" per line
-            formatted_data = []
-            for keyword, domain in pairs:
-                if keyword and domain:
-                    formatted_data.append(f"{keyword}|{domain}")
-            
-            # Update the input area
-            self.click_ads_input.setPlainText("\n".join(formatted_data))
-            
-            # Save sheet ID and worksheet name
-            self.save_data()
-            
-            # Update status
-            self.sheets_status_label.setText(f"Success: Loaded {len(formatted_data)} entries / Thành công: Đã tải {len(formatted_data)} mục")
-            self.sheets_status_label.setStyleSheet("color: green; font-size: 9px;")
-            self.log(f"Loaded {len(formatted_data)} keyword-domain pairs from Google Sheets")
-            
-            QMessageBox.information(self, "Success", 
-                                  f"Successfully loaded {len(formatted_data)} entries from Google Sheets!")
-            
-        except Exception as e:
-            error_msg = str(e)
-            QMessageBox.critical(self, "Error", 
-                               f"Failed to fetch data from Google Sheets:\n\n{error_msg}\n\n"
-                               "Please check:\n"
-                               "- Sheet ID is correct\n"
-                               "- Sheet is public or shared with 'Anyone with the link can view'\n"
-                               "- You have internet connection")
-            self.sheets_status_label.setText(f"Error: {error_msg[:50]}... / Lỗi")
-            self.sheets_status_label.setStyleSheet("color: red; font-size: 9px;")
-            self.log(f"Google Sheets error: {error_msg}")
-        
-        finally:
-            self.get_sheets_btn.setEnabled(True)
-    
-    def on_auto_refresh_changed(self):
-        """Khi checkbox auto-refresh thay đổi"""
-        if self.auto_refresh_check.isChecked():
-            interval_ms = self.refresh_interval_spin.value() * 60 * 1000
-            self.sheets_refresh_timer.start(interval_ms)
-            self.log(f"Auto-refresh enabled: every {self.refresh_interval_spin.value()} minutes")
-        else:
-            self.sheets_refresh_timer.stop()
-            self.log("Auto-refresh disabled")
-        self.save_data()
-    
-    def on_refresh_interval_changed(self):
-        """Khi interval thay đổi"""
-        if self.auto_refresh_check.isChecked():
-            interval_ms = self.refresh_interval_spin.value() * 60 * 1000
-            self.sheets_refresh_timer.setInterval(interval_ms)
-            self.sheets_refresh_timer.start()  # Restart với interval mới
-        self.save_data()
-    
-    def auto_refresh_google_sheets(self):
-        """Tự động refresh dữ liệu từ Google Sheets và cập nhật vào worker đang chạy"""
-        if not self.auto_refresh_check.isChecked():
-            return
-        
-        sheet_id = self.sheet_id_input.text().strip()
-        if not sheet_id:
-            return
-        
-        worksheet_name = self.worksheet_name_input.text().strip()
-        if not worksheet_name:
-            worksheet_name = None
-        
-        try:
-            # Initialize Google Sheets client
-            client = GoogleSheetsClient()
-            
-            # Get keyword-domain pairs
-            pairs = client.get_keyword_domain_pairs(sheet_id, worksheet_name)
-            
-            if not pairs:
-                return
-            
-            # Format data as "keyword|domain" per line
-            formatted_data = []
-            for keyword, domain in pairs:
-                if keyword and domain:
-                    formatted_data.append(f"{keyword}|{domain}")
-            
-            new_data = "\n".join(formatted_data)
-            
-            # Update the input area
-            self.click_ads_input.setPlainText(new_data)
-            self.click_ads_data = new_data
-            
-            # Update all running workers with new data
-            updated_count = 0
-            for profile_id, worker in self.workers.items():
-                if worker.isRunning() and hasattr(worker, 'data_list'):
-                    worker.data_list = new_data
-                    updated_count += 1
-            
-            if updated_count > 0:
-                self.log(f"🔄 Auto-refreshed Google Sheets: {len(formatted_data)} entries, updated {updated_count} worker(s)")
-                self.sheets_status_label.setText(f"Auto-refreshed: {len(formatted_data)} entries / Tự động cập nhật: {len(formatted_data)} mục")
-                self.sheets_status_label.setStyleSheet("color: green; font-size: 9px;")
-            else:
-                self.log(f"🔄 Auto-refreshed Google Sheets: {len(formatted_data)} entries (no workers running)")
-                self.sheets_status_label.setText(f"Auto-refreshed: {len(formatted_data)} entries / Tự động cập nhật")
-                self.sheets_status_label.setStyleSheet("color: blue; font-size: 9px;")
-            
-        except Exception as e:
-            self.log(f"Auto-refresh Google Sheets error: {e}")
-            self.sheets_status_label.setText(f"Auto-refresh error / Lỗi tự động cập nhật")
-            self.sheets_status_label.setStyleSheet("color: orange; font-size: 9px;")
-
     def save_settings(self):
         # Update capsolver API key from input
         self.capsolver_api_key = self.capsolver_api_key_input.text()
@@ -1273,9 +1017,7 @@ class MainWindow(QMainWindow):
             proxy_service_config=proxy_service_config,
             max_retry_on_error=max_retry_on_error,
             restart_mode=restart_mode,
-            restart_interval_minutes=restart_interval_minutes,
-            enable_form_fill=self.click_ads_settings.get("enable_form_fill", False),
-            enable_zalo_click=self.click_ads_settings.get("enable_zalo_click", False)
+            restart_interval_minutes=restart_interval_minutes
         )
 
         worker.log_signal.connect(self.log)

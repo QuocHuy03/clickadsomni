@@ -16,7 +16,7 @@ class ClickAdsWorker(QThread):
     proxy_updated = pyqtSignal(str, str)  # Signal: (profile_id, new_proxy)
     restart_needed = pyqtSignal(str)  # Signal: (profile_id) - Emit when restart is needed
 
-    def __init__(self, profile_id, data_list, device_type="PC", scroll_duration=10, proxy=None, cookie=None, window_args=None, profile_name=None, capsolver_api_key="", proxy_service_config=None, max_captcha_before_restart=999, max_clicks_before_restart=999999, min_restart_interval=0, max_retry_on_error=3, auto_rotate_on_proxy_error=False, restart_mode="After list complete / Sau khi hết list", restart_interval_minutes=60, enable_form_fill=False, enable_zalo_click=False):
+    def __init__(self, profile_id, data_list, device_type="PC", scroll_duration=10, proxy=None, cookie=None, window_args=None, profile_name=None, capsolver_api_key="", proxy_service_config=None, max_captcha_before_restart=999, max_clicks_before_restart=999999, min_restart_interval=0, max_retry_on_error=3, auto_rotate_on_proxy_error=False, restart_mode="After list complete / Sau khi hết list", restart_interval_minutes=60):
         super().__init__()
         self.profile_id = profile_id
         self.data_list = data_list # List of "keyword|domain"
@@ -27,10 +27,6 @@ class ClickAdsWorker(QThread):
         self.window_args = window_args
         self.profile_name = profile_name  # Custom profile name
         self.capsolver_api_key = capsolver_api_key  # CapSolver API key
-        
-        # New Settings
-        self.enable_form_fill = enable_form_fill
-        self.enable_zalo_click = enable_zalo_click
         
         # Proxy service config
         self.proxy_service_config = proxy_service_config
@@ -928,21 +924,6 @@ class ClickAdsWorker(QThread):
                 self.log("Page closed during browsing. Stopping scroll.")
                 break
             
-            # --- FORM & ZALO CHECK ---
-            try:
-                # Check periodically (e.g. every loop is fine as checks are fast return)
-                if getattr(self, 'enable_form_fill', False):
-                    if self._fill_wpcf7_form(page):
-                        self.log("✨ Form filled and submitted successfully!")
-                        # Optionally break or continue? Continue browsing is fine.
-                
-                if getattr(self, 'enable_zalo_click', False):
-                    if self._click_zalo_button(page):
-                        self.log("✨ Zalo button clicked successfully!")
-            except: 
-                pass
-            # -------------------------
-
             # Calculate remaining time
             elapsed = time.time() - start_time
             remaining = self.scroll_duration - elapsed
@@ -1663,154 +1644,5 @@ class ClickAdsWorker(QThread):
         if self.rotate_timer:
             self.rotate_timer.stop()
 
-    # ================== FORM AUTOMATION & ZALO ==================
-    def _generate_random_vn_name(self):
-        """Generate a random Vietnamese name"""
-        last_names = ["Nguyễn", "Trần", "Lê", "Phạm", "Hoàng", "Huỳnh", "Phan", "Vũ", "Võ", "Đặng", "Bùi", "Đỗ", "Hồ", "Ngô", "Dương", "Lý"]
-        middle_names = ["Văn", "Thị", "Hữu", "Đức", "Thành", "Công", "Minh", "Mỹ", "Ngọc", "Thanh", "Quang", "Đình"]
-        first_names = ["Hùng", "Dũng", "Tuấn", "Minh", "Hiếu", "Thắng", "Nam", "Trung", "Kiên", "Cường", "Anh", "Bình", "Châu", "Dương", "Hà", "Hải", "Hương", "Khanh", "Lan", "Linh"]
-        return f"{random.choice(last_names)} {random.choice(middle_names)} {random.choice(first_names)}"
 
-    def _generate_random_vn_phone(self):
-        """Generate a random Vietnamese phone number"""
-        prefixes = ["09", "03", "08", "07", "05"]
-        prefix = random.choice(prefixes)
-        suffix = "".join([str(random.randint(0, 9)) for _ in range(8)])
-        return f"{prefix}{suffix}"
-
-    def _fill_wpcf7_form(self, page):
-        """Detect and fill Contact Form 7 (usually in popup)"""
-        try:
-            # Check for form logic...
-             # Selector for the specific popup structure
-            form_selector = '//div[@id="simple-custom-popup"]//form'
-            # Fallback to generic CF7 form
-            if not page.locator(form_selector).is_visible():
-                form_selector = 'form.wpcf7-form'
-            
-            if not page.locator(form_selector).is_visible():
-                return False
-            
-            # Form is visible!
-            # self.log(f"Detected Contact Form 7!")
-            
-            # 1. Radio Button
-            radios = page.locator(f'{form_selector} //input[@type="radio"]').all()
-            if radios:
-                target_radio = random.choice(radios)
-                if not target_radio.is_checked():
-                     try:
-                        target_radio.click()
-                        self.interruptible_sleep(0.5)
-                     except: pass
-            
-            # 2. Text Inputs
-            inputs = page.locator(f'{form_selector} //input[@type="text" or @type="tel" or @type="email"]').all()
-            for inp in inputs:
-                try:
-                    name_attr = inp.get_attribute("name") or ""
-                    placeholder = inp.get_attribute("placeholder") or ""
-                    value = inp.input_value()
-                    
-                    if value and len(value) > 2: continue
-                        
-                    text_to_fill = ""
-                    lower_name = name_attr.lower()
-                    lower_placeholder = placeholder.lower()
-                    
-                    if "name" in lower_name or "tên" in lower_placeholder or "họ" in lower_placeholder:
-                        text_to_fill = self._generate_random_vn_name()
-                    elif "tel" in lower_name or "phone" in lower_name or "sđt" in lower_placeholder or "thoại" in lower_placeholder:
-                        text_to_fill = self._generate_random_vn_phone()
-                    elif "email" in lower_name or "mail" in lower_placeholder:
-                        name_part = self._generate_random_vn_name().replace(" ", "").lower()
-                        text_to_fill = f"{name_part}{random.randint(100,999)}@gmail.com"
-                    
-                    if text_to_fill:
-                        inp.click()
-                        self.interruptible_sleep(0.2)
-                        inp.fill(text_to_fill)
-                        self.interruptible_sleep(0.5)
-                except: pass
-            
-            # 3. Select Dropdowns
-            selects = page.locator(f'{form_selector} //select').all()
-            for sel in selects:
-                try:
-                    options = sel.locator('option').all_text_contents()
-                    valid_options = [opt for opt in options if len(opt) > 3 and "chọn" not in opt.lower()]
-                    
-                    if valid_options:
-                        choice = random.choice(valid_options)
-                        sel.select_option(label=choice)
-                        self.interruptible_sleep(0.5)
-                except: pass
-            
-            # 4. Submit
-            submit_btn = page.locator(f'{form_selector} //input[@type="submit" or @type="button"]').first
-            if submit_btn.is_visible():
-                self.log("Submitting form...")
-                submit_btn.click()
-                self.action_signal.emit("Form Submitted")
-                self.interruptible_sleep(3)
-                return True
-                
-        except Exception as e:
-            pass
-        return False
-
-    def _click_zalo_button(self, page):
-        """Click Zalo button if present (Improved to handle new tabs)"""
-        try:
-            zalo_links = page.locator('a[href*="zalo.me"]').all()
-            
-            if not zalo_links: return False
-                
-            visible_zalo = [link for link in zalo_links if link.is_visible()]
-            
-            if visible_zalo:
-                target = random.choice(visible_zalo)
-                href = target.get_attribute("href") or "zalo.me"
-                self.log(f"Found Zalo button ({href})! Clicking...")
-                
-                try:
-                    target.scroll_into_view_if_needed()
-                    self.interruptible_sleep(1)
-                except: pass
-                
-                # Check for target="_blank"
-                is_new_tab = False
-                try:
-                     tgt = target.get_attribute("target")
-                     if tgt and "_blank" in tgt:
-                         is_new_tab = True
-                except: pass
-
-                try:
-                    if is_new_tab:
-                         # Capture new page if it opens
-                         try:
-                             with page.context.expect_page(timeout=5000) as new_page_info:
-                                 target.click()
-                             new_page = new_page_info.value
-                             # self.log(f"Zalo opened in new tab. Closing it...")
-                             self.interruptible_sleep(2) # Let it load slightly
-                             new_page.close()
-                         except:
-                             # If expect_page times out, maybe it didn't open or was blocked
-                             self.log("Click performed (no new tab detected/caught).")
-                    else:
-                        if random.random() < 0.7:
-                            target.click()
-                        else:
-                            target.evaluate("el => el.click()")
-                    
-                    self.action_signal.emit("Clicked Zalo")
-                    self.interruptible_sleep(2)
-                    return True
-                except Exception as e:
-                    self.log(f"Error clicking Zalo: {e}")
-                    pass
-        except: pass
-        return False
 
