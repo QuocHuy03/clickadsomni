@@ -44,15 +44,15 @@ class MainWindow(QMainWindow):
         self.schedule_daily = data.get("schedule_daily", False)
         self.schedule_last_run = data.get("schedule_last_run", None)
         
-        # CapSolver API Key
-        self.capsolver_api_key = data.get("capsolver_api_key", "")
-        print(f"[DEBUG MAINWINDOW] Loaded CapSolver API key from file: '{self.capsolver_api_key[:20] if self.capsolver_api_key else 'EMPTY'}...'")
 
         # Proxy Service Settings (TMProxy only)
         self.proxy_service_type = data.get("proxy_service_type", "TMProxy")
         self.proxy_api_key = data.get("proxy_api_key", "")
         self.proxy_location_id = data.get("proxy_location_id", 0)
         self.proxy_isp_id = data.get("proxy_isp_id", 0)
+        
+        # Browser API settings
+        self.api_base_url = data.get("api_base_url", "")
         
         # Central Widget
         central_widget = QWidget()
@@ -82,26 +82,24 @@ class MainWindow(QMainWindow):
         self.stop_all_btn.setStyleSheet("background-color: #f44336; color: white; font-weight: bold; padding: 10px;")
         self.stop_all_btn.clicked.connect(self.stop_all_workers)
         
-        self.add_profile_btn = QPushButton("+ Add Profile")
-        self.add_profile_btn.setStyleSheet("background-color: #2196F3; color: white; font-weight: bold; padding: 10px;")
-        self.add_profile_btn.clicked.connect(self.add_profile)
+        self.load_profiles_btn = QPushButton("🔄 Load Profiles from API")
+        self.load_profiles_btn.setStyleSheet("background-color: #2196F3; color: white; font-weight: bold; padding: 10px;")
+        self.load_profiles_btn.clicked.connect(self.load_profiles_from_api)
         
         control_layout.addWidget(self.start_all_btn)
         control_layout.addWidget(self.stop_all_btn)
-        control_layout.addWidget(self.add_profile_btn)
+        control_layout.addWidget(self.load_profiles_btn)
         self.dashboard_layout.addLayout(control_layout)
 
         
         # Accounts Table
         self.table = QTableWidget()
-        self.table.setColumnCount(6) 
-        self.table.setHorizontalHeaderLabels(["Profile Name", "Status", "Last Action", "Proxy (IP:Port)", "Cookie (Netscape/JSON)", "Controls"])
+        self.table.setColumnCount(4) 
+        self.table.setHorizontalHeaderLabels(["Profile Name", "Status", "Last Action", "Controls"])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeToContents)
         self.table.itemChanged.connect(self.on_table_item_changed)
         self.dashboard_layout.addWidget(self.table)
         
@@ -311,31 +309,28 @@ class MainWindow(QMainWindow):
         self.schedule_group.setLayout(schedule_layout)
         settings_tab_layout.addWidget(self.schedule_group)
         
-        # --- CapSolver Settings ---
-        self.capsolver_group = QGroupBox("CapSolver API (reCAPTCHA Bypass)")
-        capsolver_layout = QVBoxLayout()
+
+        # --- Browser API Settings ---
+        self.api_group = QGroupBox("Browser API (GoLogin/AdsPower v.v.)")
+        api_layout = QVBoxLayout()
         
-        # API Key Input
-        api_key_layout = QHBoxLayout()
-        self.capsolver_label = QLabel("API Key:")
-        api_key_layout.addWidget(self.capsolver_label)
+        api_url_layout = QHBoxLayout()
+        self.api_url_label = QLabel("API Base URL:")
+        api_url_layout.addWidget(self.api_url_label)
         
-        self.capsolver_api_key_input = QLineEdit()
-        self.capsolver_api_key_input.setPlaceholderText("Enter your CapSolver API key")
-        self.capsolver_api_key_input.setEchoMode(QLineEdit.Password)
-        api_key_layout.addWidget(self.capsolver_api_key_input)
-        capsolver_layout.addLayout(api_key_layout)
+        self.api_url_input = QLineEdit()
+        self.api_url_input.setPlaceholderText("http://localhost:35353")
+        self.api_url_input.setText(self.api_base_url)
+        api_url_layout.addWidget(self.api_url_input)
+        api_layout.addLayout(api_url_layout)
         
-        # Description
-        self.capsolver_desc = QLabel("Get API key from capsolver.com | Used to bypass Google reCAPTCHA")
-        self.capsolver_desc.setStyleSheet("color: gray; font-size: 9px;")
-        capsolver_layout.addWidget(self.capsolver_desc)
+        self.api_desc = QLabel("⚠️ Để trống nếu muốn tự quản lý profile (chế độ cũ). Điền URL nếu dùng API external.")
+        self.api_desc.setStyleSheet("color: gray; font-size: 9px;")
+        self.api_desc.setWordWrap(True)
+        api_layout.addWidget(self.api_desc)
         
-        self.capsolver_group.setLayout(capsolver_layout)
-        settings_tab_layout.addWidget(self.capsolver_group)
-        
-        # Set loaded API key
-        self.capsolver_api_key_input.setText(self.capsolver_api_key)
+        self.api_group.setLayout(api_layout)
+        settings_tab_layout.addWidget(self.api_group)
         
         # Save Button
         self.save_settings_btn = QPushButton("Save All Settings")
@@ -406,10 +401,7 @@ class MainWindow(QMainWindow):
         self.update_schedule_status()
         self.update_help_text()
         self.log("Application started.")
-        if self.capsolver_api_key:
-            self.log(f"CapSolver Key loaded: ...{self.capsolver_api_key[-6:]}")
-        else:
-            self.log("CapSolver Key: Not set")
+
 
     def load_data(self):
         try:
@@ -458,6 +450,7 @@ class MainWindow(QMainWindow):
                 "proxy_api_key": self.proxy_api_key,
                 "proxy_location_id": getattr(self, 'proxy_location_id', 0),
                 "proxy_isp_id": getattr(self, 'proxy_isp_id', 0),
+                "api_base_url": self.api_url_input.text().strip(),
                 "settings": {
                     "width": self.width_spin.value(),
                     "height": self.height_spin.value(),
@@ -484,6 +477,9 @@ class MainWindow(QMainWindow):
         # Update capsolver API key from input
         self.capsolver_api_key = self.capsolver_api_key_input.text()
         
+        # Update API base URL from input
+        self.api_base_url = self.api_url_input.text().strip()
+        
         # We just call save_data to persist everything
         self.save_data()
         self.schedule_enabled = self.schedule_enable_check.isChecked()
@@ -491,6 +487,90 @@ class MainWindow(QMainWindow):
         self.schedule_daily = self.schedule_daily_check.isChecked()
         self.update_schedule_status()
         self.log("Settings saved.")
+        if self.api_base_url:
+            self.log(f"Browser API URL: {self.api_base_url}")
+    
+    def load_profiles_from_api(self):
+        """Load profiles from external API and populate the table."""
+        api_url = self.api_url_input.text().strip() if hasattr(self, 'api_url_input') else self.api_base_url
+        
+        if not api_url:
+            QMessageBox.warning(self, "No API URL", 
+                "Please enter the Browser API URL in Settings tab first.\n"
+                "Example: http://localhost:35353")
+            return
+        
+        try:
+            from core.api_browser_client import ApiBrowserClient
+            client = ApiBrowserClient(api_url)
+            
+            self.log(f"Connecting to API: {api_url} ...")
+            
+            # Test connection first
+            if not client.test_connection():
+                QMessageBox.critical(self, "Connection Failed",
+                    f"Cannot connect to Browser API at:\n{api_url}\n\n"
+                    "Make sure the browser manager software is running.")
+                self.log(f"❌ Cannot connect to API: {api_url}")
+                return
+            
+            # Fetch profiles
+            profiles = client.get_profiles(page_size=200)
+            
+            if not profiles:
+                QMessageBox.information(self, "No Profiles", 
+                    "No profiles found from API. Make sure you have created profiles in the browser manager software.")
+                self.log("No profiles returned from API.")
+                return
+            
+            # Clear existing data
+            self.profile_names = {}
+            self.profile_proxies = {}
+            self.profile_cookies = {}
+            self.profile_proxy_services = {}
+            
+            # Build profile data from API response
+            # The API profile id is stored as the profile_id key
+            # We map sequential row indices → API profile ids
+            self.api_profile_ids = {}  # Map row_id (1-based str) → API profile id
+            
+            for idx, profile in enumerate(profiles):
+                row_id = str(idx + 1)
+                api_id = profile.get("id", idx + 1)
+                name = profile.get("name", f"Profile {api_id}")
+                
+                self.api_profile_ids[row_id] = str(api_id)
+                self.profile_names[row_id] = name
+                
+                # Extract proxy info if available
+                proxy_data = profile.get("proxy") or profile.get("embedded_proxy")
+                if proxy_data and proxy_data.get("host"):
+                    host = proxy_data.get("host", "")
+                    port = proxy_data.get("port", "")
+                    user = proxy_data.get("user_name", "")
+                    password = proxy_data.get("password", "")
+                    if user and password:
+                        self.profile_proxies[row_id] = f"{user}:{password}@{host}:{port}"
+                    elif host:
+                        self.profile_proxies[row_id] = f"{host}:{port}"
+            
+            self.profile_count = len(profiles)
+            
+            # Update table
+            self.is_initializing_table = True
+            self.table.setRowCount(self.profile_count)
+            for i in range(self.profile_count):
+                self.render_row(i)
+            self.is_initializing_table = False
+            
+            self.save_data()
+            self.log(f"✅ Loaded {self.profile_count} profiles from API.")
+            QMessageBox.information(self, "Loaded", f"Loaded {self.profile_count} profiles from API successfully.")
+            
+        except Exception as e:
+            self.log(f"❌ Error loading profiles from API: {e}")
+            QMessageBox.critical(self, "Error", f"Failed to load profiles:\n{e}")
+
     
     def open_proxy_config_dialog(self, profile_id: int):
         """Open dialog to configure TMProxy service for a specific profile"""
@@ -731,8 +811,6 @@ class MainWindow(QMainWindow):
     def render_row(self, row_idx):
         profile_id = str(row_idx + 1)
         display_name = self.profile_names.get(profile_id, f"Profile {profile_id}")
-        proxy_val = self.profile_proxies.get(profile_id, "")
-        cookie_val = self.profile_cookies.get(profile_id, "")
         
         # 0: Name
         self.table.setItem(row_idx, 0, QTableWidgetItem(display_name))
@@ -747,16 +825,8 @@ class MainWindow(QMainWindow):
         action_item = QTableWidgetItem("-")
         action_item.setFlags(action_item.flags() ^ Qt.ItemIsEditable)
         self.table.setItem(row_idx, 2, action_item)
-
-        # 3: Proxy
-        proxy_item = QTableWidgetItem(proxy_val)
-        self.table.setItem(row_idx, 3, proxy_item)
-
-        # 4: Cookie
-        cookie_item = QTableWidgetItem(cookie_val)
-        self.table.setItem(row_idx, 4, cookie_item)
         
-        # 5: Controls (Start/Stop and Delete buttons)
+        # 3: Controls (Start/Stop and Delete buttons)
         controls_widget = QWidget()
         controls_layout = QHBoxLayout(controls_widget)
         controls_layout.setContentsMargins(2, 2, 2, 2)
@@ -768,19 +838,13 @@ class MainWindow(QMainWindow):
         btn.clicked.connect(lambda checked, pid=int(profile_id): self.toggle_single_worker(pid))
         controls_layout.addWidget(btn)
         
-        # Proxy Config Button
-        proxy_config_btn = QPushButton("Config")
-        proxy_config_btn.setStyleSheet("background-color: #FF9800; color: white; font-weight: bold; padding: 5px;")
-        proxy_config_btn.clicked.connect(lambda checked, pid=int(profile_id): self.open_proxy_config_dialog(pid))
-        controls_layout.addWidget(proxy_config_btn)
-        
         # Delete Button
         delete_btn = QPushButton("Del")
         delete_btn.setStyleSheet("background-color: #f44336; color: white; font-weight: bold; padding: 5px;")
         delete_btn.clicked.connect(lambda checked, pid=int(profile_id): self.delete_profile(pid))
         controls_layout.addWidget(delete_btn)
         
-        self.table.setCellWidget(row_idx, 5, controls_widget)
+        self.table.setCellWidget(row_idx, 3, controls_widget)
 
     def add_profile(self):
         from PyQt5.QtWidgets import QInputDialog
@@ -865,24 +929,16 @@ class MainWindow(QMainWindow):
         
         # Rebuild profile data with sequential IDs
         old_names = self.profile_names.copy()
-        old_proxies = self.profile_proxies.copy()
         old_cookies = self.profile_cookies.copy()
-        old_proxy_services = self.profile_proxy_services.copy()
         
         self.profile_names = {}
-        self.profile_proxies = {}
         self.profile_cookies = {}
-        self.profile_proxy_services = {}
         
         new_id = 1
         for old_id in sorted([int(k) for k in old_names.keys() if k != profile_id_str]):
             self.profile_names[str(new_id)] = old_names[str(old_id)]
-            if str(old_id) in old_proxies:
-                self.profile_proxies[str(new_id)] = old_proxies[str(old_id)]
             if str(old_id) in old_cookies:
                 self.profile_cookies[str(new_id)] = old_cookies[str(old_id)]
-            if str(old_id) in old_proxy_services:
-                self.profile_proxy_services[str(new_id)] = old_proxy_services[str(old_id)]
             new_id += 1
         
         # Update profile count
@@ -921,14 +977,6 @@ class MainWindow(QMainWindow):
             self.profile_names[profile_id] = text
             self.save_data()
             self.log(f"Renamed Profile ID {profile_id} to '{text}'")
-        elif col == 3: # Proxy
-            self.profile_proxies[profile_id] = text
-            self.save_data()
-            self.log(f"Updated Proxy for ID {profile_id} to '{text}'")
-        elif col == 4: # Cookie
-            self.profile_cookies[profile_id] = text
-            self.save_data()
-            self.log(f"Updated Cookie for ID {profile_id} to '{text}'")
 
 
     def toggle_single_worker(self, profile_id):
@@ -967,7 +1015,6 @@ class MainWindow(QMainWindow):
             self.log(f"Profile {pid_str} is already running.")
             return
 
-        # api_key = self.api_key_input.text() # Not used
         proxy = self.profile_proxies.get(pid_str, "").strip()
         cookie = self.profile_cookies.get(pid_str, "").strip()
         
@@ -975,6 +1022,14 @@ class MainWindow(QMainWindow):
         width = self.width_spin.value()
         height = self.height_spin.value()
         scale = self.scale_spin.value()
+        
+        # In API mode, use real API profile ID; in legacy mode, use row ID
+        api_mode = bool(getattr(self, 'api_base_url', ''))
+        if api_mode and hasattr(self, 'api_profile_ids') and pid_str in self.api_profile_ids:
+            worker_profile_id = self.api_profile_ids[pid_str]
+            self.log(f"API mode: row {pid_str} → API profile id={worker_profile_id}")
+        else:
+            worker_profile_id = pid_str
         
         # Start Click Ads Worker
         data_list = self.click_ads_input.toPlainText()
@@ -987,38 +1042,20 @@ class MainWindow(QMainWindow):
         is_mobile = (device_type == "Mobile")
         profile_name = self.profile_names.get(pid_str, f"Profile {pid_str}")
         
-        # Get proxy service config
-        profile_proxy_config = self.profile_proxy_services.get(pid_str, {})
-        if profile_proxy_config.get("type") == "TMProxy":
-            proxy_service_config = {
-                "type": "TMProxy",
-                "api_key": profile_proxy_config.get("api_key", ""),
-                "location_id": profile_proxy_config.get("location_id", 0),
-                "isp_id": profile_proxy_config.get("isp_id", 0),
-            }
-        else:
-            proxy_service_config = {
-                "type": "TMProxy",
-                "api_key": getattr(self, 'proxy_api_key', ''),
-                "location_id": getattr(self, 'proxy_location_id', 0),
-                "isp_id": getattr(self, 'proxy_isp_id', 0)
-            }
-        
         worker = ClickAdsWorker(
-            profile_id=pid_str,
+            profile_id=worker_profile_id,
             data_list=data_list,
             device_type=device_type,
             scroll_duration=scroll_duration,
-            proxy=proxy,
-            cookie=cookie,
             window_args={'width': width, 'height': height, 'scale': scale, 'total': self.profile_count, 'is_mobile': is_mobile},
             profile_name=profile_name,
             capsolver_api_key=self.capsolver_api_key,
-            proxy_service_config=proxy_service_config,
             max_retry_on_error=max_retry_on_error,
             restart_mode=restart_mode,
-            restart_interval_minutes=restart_interval_minutes
+            restart_interval_minutes=restart_interval_minutes,
+            api_base_url=getattr(self, 'api_base_url', '')
         )
+
 
         worker.log_signal.connect(self.log)
         worker.status_signal.connect(lambda status, r=int(profile_id)-1: self.update_status(r, status))
@@ -1277,7 +1314,8 @@ class MainWindow(QMainWindow):
         # Buttons
         self.start_all_btn.setText(t["start_all"])
         self.stop_all_btn.setText(t["stop_all"])
-        self.add_profile_btn.setText(t["add_profile"])
+        self.load_profiles_btn.setText(t.get("add_profile", "🔄 Load Profiles from API"))
+
         self.save_settings_btn.setText(t["save_settings"])
         self.save_lang_btn.setText(t["save_lang"])
         
@@ -1309,9 +1347,6 @@ class MainWindow(QMainWindow):
         self.schedule_enable_check.setText(t["schedule_enable"])
         self.schedule_time_label.setText(t["schedule_time_label"])
         self.schedule_daily_check.setText(t["schedule_daily"])
-        
-        self.capsolver_group.setTitle(t["capsolver_group"])
-        self.capsolver_label.setText(t["capsolver_label"])
 
     
     def update_help_text(self):

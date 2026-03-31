@@ -2,7 +2,6 @@ from PyQt5.QtCore import QThread, pyqtSignal, QTimer
 # Playwright exceptions
 from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeoutError
 from .browser_manager import BrowserManager
-from .capsolver_client import CapSolverClient
 import time
 import random
 import re
@@ -16,32 +15,17 @@ class ClickAdsWorker(QThread):
     proxy_updated = pyqtSignal(str, str)  # Signal: (profile_id, new_proxy)
     restart_needed = pyqtSignal(str)  # Signal: (profile_id) - Emit when restart is needed
 
-    def __init__(self, profile_id, data_list, device_type="PC", scroll_duration=10, proxy=None, cookie=None, window_args=None, profile_name=None, capsolver_api_key="", proxy_service_config=None, max_captcha_before_restart=999, max_clicks_before_restart=999999, min_restart_interval=0, max_retry_on_error=3, auto_rotate_on_proxy_error=False, restart_mode="After list complete / Sau khi hết list", restart_interval_minutes=60):
+    def __init__(self, profile_id, data_list, device_type="PC", scroll_duration=10, window_args=None, profile_name=None, max_captcha_before_restart=999, max_clicks_before_restart=999999, min_restart_interval=0, max_retry_on_error=3, restart_mode="After list complete / Sau khi hết list", restart_interval_minutes=60, api_base_url=""):
         super().__init__()
         self.profile_id = profile_id
-        self.data_list = data_list # List of "keyword|domain"
+        self.data_list = data_list
         self.device_type = device_type
         self.scroll_duration = scroll_duration
-        self.proxy = proxy
-        self.cookie = cookie
         self.window_args = window_args
-        self.profile_name = profile_name  # Custom profile name
-        self.capsolver_api_key = capsolver_api_key  # CapSolver API key
-        
-        # Proxy service config
-        self.proxy_service_config = proxy_service_config
-        self.proxy_manager = None
-        self.rotate_timer = None
-        
-        # Debug log
-        print(f"[DEBUG WORKER INIT] Key passed to worker: repr={repr(self.capsolver_api_key)}, type={type(self.capsolver_api_key)}")
-        
-        if self.capsolver_api_key:
-            print(f"[DEBUG] Profile {profile_id}: CapSolver API key loaded: {self.capsolver_api_key[:10]}...")
-        else:
-            print(f"[DEBUG] Profile {profile_id}: CapSolver API key is EMPTY!")
-        
+        self.profile_name = profile_name
+
         self.is_running = True
+
         self.browser_manager = BrowserManager()
         
         # Auto restart settings
@@ -49,22 +33,21 @@ class ClickAdsWorker(QThread):
         self.restart_interval_minutes = restart_interval_minutes
         self.start_time = time.time()  # Track when worker started
         
+        # API-based browser mode
+        self.api_base_url = api_base_url.strip() if api_base_url else ""
+        
         # Track CAPTCHA frequency and clicks (disabled by default, kept for compatibility)
         self.captcha_count = 0
         self.max_captcha_before_restart = max_captcha_before_restart
         self.clicks_since_restart = 0
         self.max_clicks_before_restart = max_clicks_before_restart
         self.last_restart_time = time.time()
+
         self.min_restart_interval = min_restart_interval
         
         # Error handling settings
         self.max_retry_on_error = max_retry_on_error
-        self.auto_rotate_on_proxy_error = auto_rotate_on_proxy_error
-        
-        # Initialize proxy manager if service is configured
-        if proxy_service_config and proxy_service_config.get("type") != "None":
-            self._init_proxy_manager()
-        
+
     def log(self, msg):
         self.log_signal.emit(f"[{self.profile_id}] {msg}")
 
@@ -82,151 +65,11 @@ class ClickAdsWorker(QThread):
         except:
             return False
     
-    def _init_proxy_manager(self):
-        """Initialize proxy manager based on service type"""
-        try:
-            from core.proxy_manager import KiotProxyManager, WWProxyManager, TMProxyManager
-            
-            proxy_type = self.proxy_service_config.get("type")
-            api_key = self.proxy_service_config.get("api_key", "")
-            
-            if proxy_type == "KiotProxy" and api_key:
-                region = self.proxy_service_config.get("region", "random")
-                self.proxy_manager = KiotProxyManager(api_key, region)
-            
-            elif proxy_type == "WWProxy" and api_key:
-                province_id = self.proxy_service_config.get("province_id", -1)
-                self.proxy_manager = WWProxyManager(api_key, province_id)
-            
-            elif proxy_type == "TMProxy" and api_key:
-                location_id = self.proxy_service_config.get("location_id", 0)
-                isp_id = self.proxy_service_config.get("isp_id", 0)
-                self.proxy_manager = TMProxyManager(api_key, location_id, isp_id)
-            
-            # Auto rotate timer removed - IP is now automatically fetched each time browser opens
-        except Exception as e:
-            self.log(f"Error initializing proxy manager: {e}")
-    
-    def _restart_browser_with_new_ip(self):
-        """Restart browser with new IP/proxy
-        
-        Returns:
-            Page object if successful, None otherwise
-        """
-        if not self.is_running:
-            return None
-        
-        try:
-            self.log("🔄 Đang khởi động lại trình duyệt với IP mới...")
-            self.status_signal.emit("Restarting...")
-            
-            # Close current browser
-            try:
-                self.browser_manager.close_browser(self.profile_id)
-                time.sleep(2)
-            except:
-                pass
-            
-            # Lấy IP mới (có logic đợi nếu cần)
-            new_proxy = self._get_valid_proxy()
-            if new_proxy:
-                self.proxy = new_proxy
-            
-            # Mở lại trình duyệt
-            success, msg = self.browser_manager.start_browser(
-                self.profile_id, 
-                proxy=self.proxy, 
-                cookie=self.cookie, 
-                window_args=self.window_args,
-                profile_name=self.profile_name,
-                proxy_service_config=self.proxy_service_config
-            )
-            
-            if success:
-                page = self.browser_manager.pages.get(self.profile_id)
-                if page:
-                    self.captcha_count = 0
-                    self.clicks_since_restart = 0
-                    self.last_restart_time = time.time()
-                    self.log("✅ Khởi động lại trình duyệt thành công.")
-                    self.status_signal.emit("Browser Open")
-                    return page
-            
-            self.log(f"❌ Không thể khởi động lại trình duyệt: {msg}")
-            return None
-            
-        except Exception as e:
-            self.log(f"❌ Lỗi khởi động lại: {e}")
-            return None
-        
     def interruptible_sleep(self, seconds):
         start = time.time()
         while self.is_running and (time.time() - start) < seconds:
             time.sleep(0.5)
 
-    def _get_valid_proxy(self):
-        """Hàm lấy IP mới từ TMProxy, luôn ưu tiên đổi IP mới và xử lý mã 5 (chờ)"""
-        if not self.proxy_manager:
-            return self.proxy
-
-        from core.proxy_manager import TMProxyManager
-        if not isinstance(self.proxy_manager, TMProxyManager):
-            return self.proxy
-
-        # BỎ BƯỚC KIỂM TRA IP HIỆN TẠI ĐỂ LUÔN LẤY IP MỚI
-        
-        self.log("Đang yêu cầu đổi IP mới từ TMProxy...")
-        while self.is_running:
-            res = self.proxy_manager.get_new_proxy()
-            code = res.get("code")
-            message = res.get("message", "")
-            data = res.get("data", {})
-
-            if code == 0: # Thành công
-                proxy_str = self.proxy_manager.format_proxy_string(data)
-                if proxy_str:
-                    self.log(f"Đổi IP thành công: {proxy_str[:30]}...")
-                    # Gửi tín hiệu cập nhật lại giao diện và lưu data
-                    self.proxy_updated.emit(self.profile_id, proxy_str)
-                    return proxy_str
-            
-            elif code == 5: # Cần đợi
-                import re
-                wait_match = re.search(r'(\d+)', message)
-                wait_sec = int(wait_match.group(1)) if wait_match else data.get("next_request", 60)
-                
-                self.log(f"TMProxy: {message}. Đang đếm ngược...")
-                for i in range(wait_sec, 0, -1):
-                    if not self.is_running: return None
-                    
-                    # Cập nhật cột Status (giây nhảy liên tục)
-                    self.status_signal.emit(f"Đợi Proxy ({i}s)")
-                    
-                    # Ghi vào Log UI (mỗi 10 giây hoặc khi còn dưới 5 giây)
-                    if i % 10 == 0 or i <= 5:
-                        self.log(f"Vui lòng đợi đổi IP: còn {i} giây...")
-                        
-                    time.sleep(1)
-                self.log("Hết thời gian chờ, đang thử lấy lại IP...")
-                continue
-            
-            else:
-                # Lỗi nghiêm trọng - dừng worker ngay
-                error_msg = f"Lỗi từ TMProxy (Code {code}): {message}"
-                self.log(f"❌ {error_msg}")
-                
-                # Nếu là lỗi gói hết hạn hoặc lỗi nghiêm trọng, dừng worker
-                if code == 6 or "hết hạn" in message.lower() or "expired" in message.lower():
-                    self.log("❌ Gói proxy đã hết hạn. Dừng worker.")
-                    self.status_signal.emit("Error: Proxy expired")
-                    self.stop()
-                    return None
-                
-                # Các lỗi khác - trả về proxy cũ nhưng log cảnh báo
-                self.log(f"⚠️ Cảnh báo: {error_msg}. Tiếp tục với proxy hiện tại.")
-                return self.proxy 
-        
-        return None
 
     def run(self):
         try:
@@ -238,28 +81,13 @@ class ClickAdsWorker(QThread):
                 if not self.window_args: self.window_args = {}
                 self.window_args['is_mobile'] = True
             
-            # --- LOGIC LẤY PROXY VÀ ĐỢI ---
-            if self.proxy_manager:
-                self.status_signal.emit("Lấy Proxy...")
-                new_proxy = self._get_valid_proxy()
-                if new_proxy:
-                    self.proxy = new_proxy
-                elif new_proxy is None:
-                    # None có nghĩa là đã dừng worker (lỗi nghiêm trọng)
-                    self.log("❌ Không thể lấy proxy. Worker đã dừng.")
-                    return
-                else:
-                    self.log("⚠️ Không lấy được proxy, sẽ chạy với IP hiện có hoặc không proxy.")
-
-            # Sau khi đã có proxy (hoặc đã đợi xong), mới mở trình duyệt
-            success, msg = self.browser_manager.start_browser(
-                self.profile_id, 
-                proxy=self.proxy, 
-                cookie=self.cookie, 
-                window_args=self.window_args,
-                profile_name=self.profile_name,
-                proxy_service_config=self.proxy_service_config,
-                on_proxy_failed=None # Bỏ callback cũ để tránh loop phức tạp
+            # --- API MODE: gọi GET /open, connect qua CDP ---
+            self.log(f"Using API mode: {self.api_base_url}")
+            scale = self.window_args.get('scale', None) if self.window_args else None
+            success, msg = self.browser_manager.start_browser_via_api(
+                self.profile_id,
+                api_base_url=self.api_base_url,
+                scale=scale
             )
             
             if not success:
