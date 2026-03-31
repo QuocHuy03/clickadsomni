@@ -474,9 +474,6 @@ class MainWindow(QMainWindow):
         self.log("Click Ads settings saved.")
     
     def save_settings(self):
-        # Update capsolver API key from input
-        self.capsolver_api_key = self.capsolver_api_key_input.text()
-        
         # Update API base URL from input
         self.api_base_url = self.api_url_input.text().strip()
         
