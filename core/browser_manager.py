@@ -42,6 +42,7 @@ class BrowserManager:
         """
         Mở browser bằng cách gọi GET /open?profile_id=<id>,
         sau đó connect Playwright qua CDP vào remote_debug_address.
+        Proxy do OmniLogin quản lý sẵn trên từng profile.
 
         Returns:
             (True, "Browser Started via API") hoặc (False, error_message)

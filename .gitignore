@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+
+# PyInstaller build output
+build/
+dist/
+
+# Local runtime data (per-machine profile list / click history)
+profiles.json
+history.json

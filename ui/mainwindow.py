@@ -6,6 +6,7 @@ from PyQt5.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
 from PyQt5.QtCore import pyqtSlot, Qt, QTimer
 
 from core.click_ads_worker import ClickAdsWorker
+from core.clear_chrome_worker import ClearChromeWorker
 import datetime
 import json
 import os
@@ -22,13 +23,13 @@ class MainWindow(QMainWindow):
         self.profile_names = data.get("names", {})
         self.profile_proxies = data.get("proxies", {})
         self.profile_cookies = data.get("cookies", {}) # Load cookies
-        self.profile_proxy_services = data.get("proxy_services", {})  # Proxy service config per profile
         self.profile_count = data.get("count", 5)
         self.profile_settings = data.get("settings", {"width": 500, "height": 600, "scale": 0.7})
         self.click_ads_data = data.get("click_ads_data", "")
         self.click_ads_settings = data.get("click_ads_settings", {
-            "device_type": "PC", 
-            "scroll_duration": 10,
+            "device_type": "PC",
+            "scroll_duration_min": 20,
+            "scroll_duration_max": 45,
             "restart_mode": "After list complete / Sau khi hết list",
             "restart_interval_minutes": 60
         })
@@ -36,21 +37,21 @@ class MainWindow(QMainWindow):
         for key in ["enable_form_fill", "enable_zalo_click"]:
             if key in self.click_ads_settings:
                 del self.click_ads_settings[key]
-        
+
+        # Migrate old single "scroll_duration" value to a min-max range
+        if "scroll_duration" in self.click_ads_settings:
+            old_value = self.click_ads_settings.pop("scroll_duration")
+            self.click_ads_settings.setdefault("scroll_duration_min", old_value)
+            self.click_ads_settings.setdefault("scroll_duration_max", max(old_value, 20))
+
+
         self.ui_lang = data.get("ui_lang", "English")
         self.name_lang = data.get("name_lang", "English")
         self.schedule_enabled = data.get("schedule_enabled", False)
         self.schedule_time = data.get("schedule_time", "09:00")
         self.schedule_daily = data.get("schedule_daily", False)
         self.schedule_last_run = data.get("schedule_last_run", None)
-        
 
-        # Proxy Service Settings (TMProxy only)
-        self.proxy_service_type = data.get("proxy_service_type", "TMProxy")
-        self.proxy_api_key = data.get("proxy_api_key", "")
-        self.proxy_location_id = data.get("proxy_location_id", 0)
-        self.proxy_isp_id = data.get("proxy_isp_id", 0)
-        
         # Browser API settings
         self.api_base_url = data.get("api_base_url", "")
         
@@ -74,7 +75,7 @@ class MainWindow(QMainWindow):
         
         control_layout.addStretch() # Spacer
         
-        self.start_all_btn = QPushButton("Start All")
+        self.start_all_btn = QPushButton("Run Selected")
         self.start_all_btn.setStyleSheet("background-color: #4CAF50; color: white; font-weight: bold; padding: 10px;")
         self.start_all_btn.clicked.connect(self.start_all_workers)
         
@@ -82,24 +83,35 @@ class MainWindow(QMainWindow):
         self.stop_all_btn.setStyleSheet("background-color: #f44336; color: white; font-weight: bold; padding: 10px;")
         self.stop_all_btn.clicked.connect(self.stop_all_workers)
         
-        self.load_profiles_btn = QPushButton("🔄 Load Profiles from API")
+        self.load_profiles_btn = QPushButton("Load Profiles from API")
         self.load_profiles_btn.setStyleSheet("background-color: #2196F3; color: white; font-weight: bold; padding: 10px;")
         self.load_profiles_btn.clicked.connect(self.load_profiles_from_api)
-        
+
+        self.select_all_btn = QPushButton("Select All")
+        self.select_all_btn.setStyleSheet("padding: 10px;")
+        self.select_all_btn.clicked.connect(self.toggle_select_all)
+
+        self.clear_selected_btn = QPushButton("Clear Selected")
+        self.clear_selected_btn.setStyleSheet("background-color: #009688; color: white; font-weight: bold; padding: 10px;")
+        self.clear_selected_btn.clicked.connect(self.clear_selected_profiles)
+
+        control_layout.addWidget(self.select_all_btn)
         control_layout.addWidget(self.start_all_btn)
         control_layout.addWidget(self.stop_all_btn)
+        control_layout.addWidget(self.clear_selected_btn)
         control_layout.addWidget(self.load_profiles_btn)
         self.dashboard_layout.addLayout(control_layout)
 
-        
+
         # Accounts Table
         self.table = QTableWidget()
-        self.table.setColumnCount(4) 
-        self.table.setHorizontalHeaderLabels(["Profile Name", "Status", "Last Action", "Controls"])
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        self.table.setColumnCount(5)
+        self.table.setHorizontalHeaderLabels(["", "Profile Name", "Status", "Last Action", "Controls"])
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
         self.table.itemChanged.connect(self.on_table_item_changed)
         self.dashboard_layout.addWidget(self.table)
         
@@ -141,12 +153,18 @@ class MainWindow(QMainWindow):
         self.device_type_combo.setCurrentText(self.click_ads_settings.get("device_type", "PC"))
         row1_layout.addWidget(self.device_type_combo)
         
-        self.scroll_duration_label = QLabel("Scroll Duration (s):")
+        self.scroll_duration_label = QLabel("Browse Time (s): from")
         row1_layout.addWidget(self.scroll_duration_label)
-        self.scroll_duration_spin = QSpinBox()
-        self.scroll_duration_spin.setRange(5, 300)
-        self.scroll_duration_spin.setValue(self.click_ads_settings.get("scroll_duration", 10))
-        row1_layout.addWidget(self.scroll_duration_spin)
+        self.scroll_duration_min_spin = QSpinBox()
+        self.scroll_duration_min_spin.setRange(5, 600)
+        self.scroll_duration_min_spin.setValue(self.click_ads_settings.get("scroll_duration_min", 20))
+        row1_layout.addWidget(self.scroll_duration_min_spin)
+        self.scroll_duration_to_label = QLabel("to")
+        row1_layout.addWidget(self.scroll_duration_to_label)
+        self.scroll_duration_max_spin = QSpinBox()
+        self.scroll_duration_max_spin.setRange(5, 600)
+        self.scroll_duration_max_spin.setValue(self.click_ads_settings.get("scroll_duration_max", 45))
+        row1_layout.addWidget(self.scroll_duration_max_spin)
         row1_layout.addStretch()
         click_settings_layout.addLayout(row1_layout)
         
@@ -170,34 +188,37 @@ class MainWindow(QMainWindow):
         restart_mode_layout.addStretch()
         click_settings_layout.addLayout(restart_mode_layout)
         
-        # Restart interval (for time-based restart only)
+        # Restart interval - "By time" mode: restart every X minutes.
+        # "After list complete" mode: minimum minutes between restarts, so a
+        # short keyword list doesn't restart the browser every few seconds.
         restart_interval_layout = QHBoxLayout()
         self.restart_interval_label = QLabel("Restart Interval (minutes) / Khoảng thời gian (phút):")
         restart_interval_layout.addWidget(self.restart_interval_label)
         self.restart_interval_spin = QSpinBox()
-        self.restart_interval_spin.setRange(5, 60)  # 5 minutes to 60 minutes
+        self.restart_interval_spin.setRange(1, 180)
         self.restart_interval_spin.setValue(self.click_ads_settings.get("restart_interval_minutes", 60))
-        self.restart_interval_spin.setToolTip("Restart after this many minutes / Chạy lại sau số phút này")
         restart_interval_layout.addWidget(self.restart_interval_spin)
         restart_interval_layout.addStretch()
         click_settings_layout.addLayout(restart_interval_layout)
-        
-        # Function to show/hide restart interval based on mode
+
+        # Update label/tooltip to match what the interval means for the selected mode
         def update_restart_interval_visibility():
             current_mode = self.restart_mode_combo.currentText()
             if "time" in current_mode.lower() or "thời gian" in current_mode.lower():
-                # Show interval for time-based mode
-                self.restart_interval_label.setVisible(True)
-                self.restart_interval_spin.setVisible(True)
+                self.restart_interval_label.setText("Restart Interval (minutes) / Khoảng thời gian (phút):")
+                self.restart_interval_spin.setToolTip("Restart every N minutes / Chạy lại mỗi N phút")
             else:
-                # Hide interval for "After list complete" mode
-                self.restart_interval_label.setVisible(False)
-                self.restart_interval_spin.setVisible(False)
-        
-        # Connect signal to update visibility when mode changes
+                self.restart_interval_label.setText("Min. Time Before Restart (minutes) / Thời gian tối thiểu giữa 2 lần restart (phút):")
+                self.restart_interval_spin.setToolTip(
+                    "If the keyword list finishes sooner than this, keep browsing instead of "
+                    "restarting the browser right away / Nếu hết list sớm hơn thời gian này, "
+                    "tiếp tục duyệt thay vì restart ngay"
+                )
+
+        # Update label/tooltip when mode changes
         self.restart_mode_combo.currentTextChanged.connect(update_restart_interval_visibility)
-        
-        # Set initial visibility
+
+        # Set initial label/tooltip
         update_restart_interval_visibility()
         
         click_settings_group.setLayout(click_settings_layout)
@@ -324,7 +345,7 @@ class MainWindow(QMainWindow):
         api_url_layout.addWidget(self.api_url_input)
         api_layout.addLayout(api_url_layout)
         
-        self.api_desc = QLabel("⚠️ Để trống nếu muốn tự quản lý profile (chế độ cũ). Điền URL nếu dùng API external.")
+        self.api_desc = QLabel("Để trống nếu muốn tự quản lý profile (chế độ cũ). Điền URL nếu dùng API external.")
         self.api_desc.setStyleSheet("color: gray; font-size: 9px;")
         self.api_desc.setWordWrap(True)
         api_layout.addWidget(self.api_desc)
@@ -385,6 +406,7 @@ class MainWindow(QMainWindow):
 
         # Initialize Data
         self.workers = {}
+        self.clear_workers = {}
         self.is_initializing_table = False
         self.init_table_data()
         
@@ -402,6 +424,11 @@ class MainWindow(QMainWindow):
         self.update_help_text()
         self.log("Application started.")
 
+        # Auto-sync profiles/IDs from OmniLogin on startup so "Start" doesn't
+        # use stale/local row ids before the user remembers to click Reload.
+        if self.api_base_url:
+            QTimer.singleShot(300, lambda: self.load_profiles_from_api(silent=True))
+
 
     def load_data(self):
         try:
@@ -415,15 +442,10 @@ class MainWindow(QMainWindow):
             print(f"[ERROR] Failed to load profiles.json: {e}")
             pass
         return {
-            "names": {}, 
-            "count": 0, 
-            "proxies": {}, 
+            "names": {},
+            "count": 0,
+            "proxies": {},
             "cookies": {},
-            "proxy_services": {},
-            "proxy_service_type": "TMProxy",
-            "proxy_api_key": "",
-            "proxy_location_id": 0,
-            "proxy_isp_id": 0
         }
 
     def save_data(self):
@@ -435,7 +457,6 @@ class MainWindow(QMainWindow):
                 "count": self.profile_count,
                 "proxies": self.profile_proxies,
                 "cookies": self.profile_cookies,
-                "proxy_services": self.profile_proxy_services,
                 "ui_lang": getattr(self, "ui_lang", "English"),
                 "name_lang": getattr(self, "name_lang", "English"),
                 "schedule_enabled": self.schedule_enable_check.isChecked(),
@@ -444,12 +465,6 @@ class MainWindow(QMainWindow):
                 "schedule_last_run": getattr(self, "schedule_last_run", None),
                 "click_ads_data": self.click_ads_data,
                 "click_ads_settings": self.click_ads_settings,
-                "click_ads_settings": self.click_ads_settings,
-                "capsolver_api_key": self.capsolver_api_key_input.text(),
-                "proxy_service_type": self.proxy_service_type,
-                "proxy_api_key": self.proxy_api_key,
-                "proxy_location_id": getattr(self, 'proxy_location_id', 0),
-                "proxy_isp_id": getattr(self, 'proxy_isp_id', 0),
                 "api_base_url": self.api_url_input.text().strip(),
                 "settings": {
                     "width": self.width_spin.value(),
@@ -466,7 +481,8 @@ class MainWindow(QMainWindow):
     def save_click_ads_settings(self):
         self.click_ads_data = self.click_ads_input.toPlainText()
         self.click_ads_settings["device_type"] = self.device_type_combo.currentText()
-        self.click_ads_settings["scroll_duration"] = self.scroll_duration_spin.value()
+        self.click_ads_settings["scroll_duration_min"] = min(self.scroll_duration_min_spin.value(), self.scroll_duration_max_spin.value())
+        self.click_ads_settings["scroll_duration_max"] = max(self.scroll_duration_min_spin.value(), self.scroll_duration_max_spin.value())
         self.click_ads_settings["restart_mode"] = self.restart_mode_combo.currentText()
         self.click_ads_settings["restart_interval_minutes"] = self.restart_interval_spin.value()
         
@@ -487,45 +503,51 @@ class MainWindow(QMainWindow):
         if self.api_base_url:
             self.log(f"Browser API URL: {self.api_base_url}")
     
-    def load_profiles_from_api(self):
-        """Load profiles from external API and populate the table."""
+    def load_profiles_from_api(self, silent=False):
+        """Load profiles from external API and populate the table.
+
+        silent: when True (e.g. auto-sync on startup), skip the popup dialogs
+        and just log - a missing/unreachable API shouldn't block the UI.
+        """
         api_url = self.api_url_input.text().strip() if hasattr(self, 'api_url_input') else self.api_base_url
-        
+
         if not api_url:
-            QMessageBox.warning(self, "No API URL", 
-                "Please enter the Browser API URL in Settings tab first.\n"
-                "Example: http://localhost:35353")
+            if not silent:
+                QMessageBox.warning(self, "No API URL",
+                    "Please enter the Browser API URL in Settings tab first.\n"
+                    "Example: http://localhost:35353")
             return
-        
+
         try:
             from core.api_browser_client import ApiBrowserClient
             client = ApiBrowserClient(api_url)
-            
+
             self.log(f"Connecting to API: {api_url} ...")
-            
+
             # Test connection first
             if not client.test_connection():
-                QMessageBox.critical(self, "Connection Failed",
-                    f"Cannot connect to Browser API at:\n{api_url}\n\n"
-                    "Make sure the browser manager software is running.")
-                self.log(f"❌ Cannot connect to API: {api_url}")
+                self.log(f"Cannot connect to API: {api_url}")
+                if not silent:
+                    QMessageBox.critical(self, "Connection Failed",
+                        f"Cannot connect to Browser API at:\n{api_url}\n\n"
+                        "Make sure the browser manager software is running.")
                 return
-            
+
             # Fetch profiles
             profiles = client.get_profiles(page_size=200)
-            
+
             if not profiles:
-                QMessageBox.information(self, "No Profiles", 
-                    "No profiles found from API. Make sure you have created profiles in the browser manager software.")
                 self.log("No profiles returned from API.")
+                if not silent:
+                    QMessageBox.information(self, "No Profiles",
+                        "No profiles found from API. Make sure you have created profiles in the browser manager software.")
                 return
             
             # Clear existing data
             self.profile_names = {}
             self.profile_proxies = {}
             self.profile_cookies = {}
-            self.profile_proxy_services = {}
-            
+
             # Build profile data from API response
             # The API profile id is stored as the profile_id key
             # We map sequential row indices → API profile ids
@@ -561,240 +583,16 @@ class MainWindow(QMainWindow):
             self.is_initializing_table = False
             
             self.save_data()
-            self.log(f"✅ Loaded {self.profile_count} profiles from API.")
-            QMessageBox.information(self, "Loaded", f"Loaded {self.profile_count} profiles from API successfully.")
-            
+            self.log(f"Loaded {self.profile_count} profiles from API.")
+            if not silent:
+                QMessageBox.information(self, "Loaded", f"Loaded {self.profile_count} profiles from API successfully.")
+
         except Exception as e:
-            self.log(f"❌ Error loading profiles from API: {e}")
-            QMessageBox.critical(self, "Error", f"Failed to load profiles:\n{e}")
+            self.log(f"Error loading profiles from API: {e}")
+            if not silent:
+                QMessageBox.critical(self, "Error", f"Failed to load profiles:\n{e}")
 
     
-    def open_proxy_config_dialog(self, profile_id: int):
-        """Open dialog to configure TMProxy service for a specific profile"""
-        dialog = QDialog(self)
-        dialog.setWindowTitle(f"TMProxy Config - Profile {profile_id}")
-        dialog.setMinimumWidth(500)
-        dialog.setMinimumHeight(350)
-        
-        layout = QVBoxLayout(dialog)
-        
-        # Get current config for this profile
-        profile_id_str = str(profile_id)
-        current_config = self.profile_proxy_services.get(profile_id_str, {
-            "type": "TMProxy",
-            "api_key": "",
-            "location_id": 0,
-            "location_name": "Random",
-            "isp_id": 0,
-            "isp_name": "Random"
-        })
-        
-        # API Key Section
-        api_key_group = QGroupBox("API Key")
-        api_key_group_layout = QVBoxLayout()
-        api_key_input = QLineEdit()
-        api_key_input.setPlaceholderText("Enter TMProxy API key")
-        api_key_input.setEchoMode(QLineEdit.Password)
-        api_key_input.setText(current_config.get("api_key", ""))
-        api_key_group_layout.addWidget(api_key_input)
-        api_key_group.setLayout(api_key_group_layout)
-        layout.addWidget(api_key_group)
-        
-        # Location Section
-        location_group = QGroupBox("Location")
-        location_group_layout = QVBoxLayout()
-        location_combo = QComboBox()
-        location_combo.setEditable(False)
-        location_combo.addItem("Random (0)", 0)
-        location_group_layout.addWidget(location_combo)
-        location_group.setLayout(location_group_layout)
-        layout.addWidget(location_group)
-        
-        # ISP Section
-        isp_group = QGroupBox("ISP")
-        isp_group_layout = QVBoxLayout()
-        isp_combo = QComboBox()
-        isp_combo.setEditable(False)
-        isp_combo.addItem("Random (0)", 0)
-        isp_group_layout.addWidget(isp_combo)
-        isp_group.setLayout(isp_group_layout)
-        layout.addWidget(isp_group)
-        
-        # Loading label for async operations
-        loading_label = QLabel("Loading locations and ISPs...")
-        loading_label.setVisible(False)
-        loading_label.setStyleSheet("color: blue; font-style: italic;")
-        layout.addWidget(loading_label)
-        
-        # Function to load TMProxy locations and ISPs
-        def load_tmproxy_data():
-            loading_label.setVisible(True)
-            dialog.repaint()
-            
-            try:
-                from core.proxy_manager import TMProxyManager
-                manager = TMProxyManager("", 0, 0)  # Dummy key for fetching data
-                
-                # Load locations
-                locations = manager.get_locations()
-                location_combo.clear()
-                location_combo.addItem("Random (0)", 0)
-                
-                current_location_id = current_config.get("location_id", 0)
-                current_location_index = 0
-                
-                for idx, location in enumerate(locations):
-                    loc_id = location.get("id_location", 0)
-                    loc_name = location.get("name", f"Location {loc_id}")
-                    location_combo.addItem(f"{loc_name}", loc_id)
-                    
-                    if loc_id == current_location_id:
-                        current_location_index = idx + 1
-                
-                location_combo.setCurrentIndex(current_location_index if current_location_index > 0 else 0)
-                
-                # Load ISPs
-                isps = manager.get_isps()
-                isp_combo.clear()
-                isp_combo.addItem("Random (0)", 0)
-                
-                current_isp_id = current_config.get("isp_id", 0)
-                current_isp_index = 0
-                
-                for idx, isp in enumerate(isps):
-                    isp_id = isp.get("id_isp", 0)
-                    isp_name = isp.get("name", f"ISP {isp_id}")
-                    isp_combo.addItem(f"{isp_name} ({isp_id})", isp_id)
-                    
-                    if isp_id == current_isp_id:
-                        current_isp_index = idx + 1
-                
-                isp_combo.setCurrentIndex(current_isp_index if current_isp_index > 0 else 0)
-                
-            except Exception as e:
-                self.log(f"Error loading TMProxy data: {e}")
-                location_combo.clear()
-                location_combo.addItem("Random (0)", 0)
-                isp_combo.clear()
-                isp_combo.addItem("Random (0)", 0)
-            finally:
-                loading_label.setVisible(False)
-        
-        # Load data when dialog opens
-        load_tmproxy_data()
-        
-        # Buttons
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
-        
-        if dialog.exec_() == QDialog.Accepted:
-            # Save config - always use TMProxy
-            location_id = location_combo.currentData()
-            if location_id is None:
-                location_id = 0
-            
-            isp_id = isp_combo.currentData()
-            if isp_id is None:
-                isp_id = 0
-            
-            config = {
-                "type": "TMProxy",
-                "api_key": api_key_input.text(),
-                "location_id": location_id,
-                "location_name": location_combo.currentText(),
-                "isp_id": isp_id,
-                "isp_name": isp_combo.currentText()
-            }
-            
-            self.profile_proxy_services[profile_id_str] = config
-            self.save_data()
-            self.log(f"TMProxy config saved for Profile {profile_id}")
-    
-    def on_schedule_enabled_changed(self):
-        self.schedule_enabled = self.schedule_enable_check.isChecked()
-        self.save_data()
-        self.update_schedule_status()
-        if self.schedule_enabled:
-            self.log("Schedule enabled. Workers will start automatically at the scheduled time.")
-        else:
-            self.log("Schedule disabled.")
-    
-    def update_schedule_status(self):
-        if not hasattr(self, 'schedule_status_label'):
-            return
-        
-        t = {
-            "English": {
-                "schedule_status_active": "Status: Active - Will start at",
-                "schedule_status_inactive": "Status: Inactive",
-            },
-            "Vietnamese": {
-                "schedule_status_active": "Trạng thái: Đang hoạt động - Sẽ chạy lúc",
-                "schedule_status_inactive": "Trạng thái: Không hoạt động",
-            }
-        }
-        
-        lang_texts = t.get(self.ui_lang, t["English"])
-        
-        if self.schedule_enable_check.isChecked():
-            schedule_time_str = self.schedule_time_edit.time().toString("HH:mm")
-            status_text = f"{lang_texts['schedule_status_active']} {schedule_time_str}"
-            if self.schedule_daily_check.isChecked():
-                status_text += " (Daily)" if self.ui_lang == "English" else " (Hàng ngày)"
-            self.schedule_status_label.setText(status_text)
-        else:
-            self.schedule_status_label.setText(lang_texts['schedule_status_inactive'])
-    
-    def check_schedule(self):
-        """Check if it's time to start workers based on schedule"""
-        if not self.schedule_enable_check.isChecked():
-            return
-        
-        # Don't start if workers are already running
-        if any(w.isRunning() for w in self.workers.values()):
-            return
-        
-        current_time = datetime.datetime.now()
-        schedule_time = self.schedule_time_edit.time()
-        scheduled_datetime = datetime.datetime.combine(
-            current_time.date(),
-            datetime.time(schedule_time.hour(), schedule_time.minute())
-        )
-        
-        # Check if we're within 1 minute of the scheduled time
-        time_diff = abs((current_time - scheduled_datetime).total_seconds())
-        
-        if time_diff <= 60:  # Within 1 minute
-            # Check if we've already run today (for daily schedule)
-            if self.schedule_daily_check.isChecked():
-                today = current_time.date().isoformat()
-                if self.schedule_last_run == today:
-                    return  # Already ran today
-                self.schedule_last_run = today
-            else:
-                # One-time schedule - check if we've already run
-                if self.schedule_last_run is not None:
-                    return  # Already ran
-                self.schedule_last_run = current_time.isoformat()
-            
-            self.save_data()
-            self.log(f"Schedule triggered! Starting all workers at {schedule_time.toString('HH:mm')}...")
-            self.start_all_workers()
-
-    def apply_language_settings(self):
-        new_ui_lang = self.ui_lang_combo.currentText()
-        new_name_lang = self.name_gen_combo.currentText()
-        
-        self.ui_lang = new_ui_lang
-        self.name_lang = new_name_lang
-        
-        self.save_data()
-        self.update_ui_text()
-        self.update_help_text()
-        QMessageBox.information(self, "Success", "Language settings saved.")
-
     # Alias for compatibility
     def save_profiles(self):
         self.save_data()
@@ -808,76 +606,65 @@ class MainWindow(QMainWindow):
     def render_row(self, row_idx):
         profile_id = str(row_idx + 1)
         display_name = self.profile_names.get(profile_id, f"Profile {profile_id}")
-        
-        # 0: Name
-        self.table.setItem(row_idx, 0, QTableWidgetItem(display_name))
-        
-        # 1: Status
+
+        # 0: Select checkbox
+        select_item = QTableWidgetItem()
+        select_item.setFlags((select_item.flags() | Qt.ItemIsUserCheckable) & ~Qt.ItemIsEditable)
+        select_item.setCheckState(Qt.Checked)
+        self.table.setItem(row_idx, 0, select_item)
+
+        # 1: Name
+        self.table.setItem(row_idx, 1, QTableWidgetItem(display_name))
+
+        # 2: Status
         status_item = QTableWidgetItem("Idle")
         status_item.setFlags(status_item.flags() ^ Qt.ItemIsEditable)
         status_item.setForeground(Qt.gray)
-        self.table.setItem(row_idx, 1, status_item)
-        
-        # 2: Action
+        self.table.setItem(row_idx, 2, status_item)
+
+        # 3: Action
         action_item = QTableWidgetItem("-")
         action_item.setFlags(action_item.flags() ^ Qt.ItemIsEditable)
-        self.table.setItem(row_idx, 2, action_item)
-        
-        # 3: Controls (Start/Stop and Delete buttons)
+        self.table.setItem(row_idx, 3, action_item)
+
+        # 4: Controls (Start/Stop and Delete buttons)
         controls_widget = QWidget()
         controls_layout = QHBoxLayout(controls_widget)
         controls_layout.setContentsMargins(2, 2, 2, 2)
         controls_layout.setSpacing(5)
-        
+
         # Start/Stop Button
         btn = QPushButton("Start")
         btn.setStyleSheet("background-color: #4CAF50; color: white; font-weight: bold; padding: 5px;")
         btn.clicked.connect(lambda checked, pid=int(profile_id): self.toggle_single_worker(pid))
         controls_layout.addWidget(btn)
-        
+
+        # Clear Chrome Button
+        clear_btn = QPushButton("Clear")
+        clear_btn.setStyleSheet("background-color: #009688; color: white; font-weight: bold; padding: 5px;")
+        clear_btn.clicked.connect(lambda checked, pid=int(profile_id): self.clear_profile_chrome(pid))
+        controls_layout.addWidget(clear_btn)
+
         # Delete Button
         delete_btn = QPushButton("Del")
         delete_btn.setStyleSheet("background-color: #f44336; color: white; font-weight: bold; padding: 5px;")
         delete_btn.clicked.connect(lambda checked, pid=int(profile_id): self.delete_profile(pid))
         controls_layout.addWidget(delete_btn)
-        
-        self.table.setCellWidget(row_idx, 3, controls_widget)
 
-    def add_profile(self):
-        from PyQt5.QtWidgets import QInputDialog
-        
-        # Show input dialog for profile name
-        profile_name, ok = QInputDialog.getText(
-            self, 
-            'Enter Profile Name',  # Dialog title
-            'Profile Name:',  # Label
-            text=f'Profile {self.profile_count + 1}'  # Default value
+        self.table.setCellWidget(row_idx, 4, controls_widget)
+
+    def toggle_select_all(self):
+        """Chọn hoặc bỏ chọn tất cả profile trong bảng."""
+        any_unchecked = any(
+            self.table.item(r, 0) and self.table.item(r, 0).checkState() != Qt.Checked
+            for r in range(self.profile_count)
         )
-        
-        # User cancelled or entered empty name
-        if not ok:
-            return
-        
-        # Validate: trim whitespace and check if empty
-        profile_name = profile_name.strip()
-        if not profile_name:
-            QMessageBox.warning(self, 'Invalid Name', 'Profile name cannot be empty!')
-            return
-        
-        # Create the profile
-        self.profile_count += 1
-        self.table.setRowCount(self.profile_count)
-        
-        # Save the custom name
-        self.profile_names[str(self.profile_count)] = profile_name
+        new_state = Qt.Checked if any_unchecked else Qt.Unchecked
+        for r in range(self.profile_count):
+            item = self.table.item(r, 0)
+            if item:
+                item.setCheckState(new_state)
 
-        self.is_initializing_table = True
-        self.render_row(self.profile_count - 1)
-        self.is_initializing_table = False
-        
-        self.save_data()
-        self.log(f'Added Profile {self.profile_count}: "{profile_name}"')
-    
     def delete_profile(self, profile_id):
         """Delete a profile by ID"""
         # Check if profile is running
@@ -921,9 +708,7 @@ class MainWindow(QMainWindow):
             del self.profile_proxies[profile_id_str]
         if profile_id_str in self.profile_cookies:
             del self.profile_cookies[profile_id_str]
-        if profile_id_str in self.profile_proxy_services:
-            del self.profile_proxy_services[profile_id_str]
-        
+
         # Rebuild profile data with sequential IDs
         old_names = self.profile_names.copy()
         old_cookies = self.profile_cookies.copy()
@@ -970,7 +755,7 @@ class MainWindow(QMainWindow):
         
         text = item.text()
         
-        if col == 0: # Name
+        if col == 1: # Name
             self.profile_names[profile_id] = text
             self.save_data()
             self.log(f"Renamed Profile ID {profile_id} to '{text}'")
@@ -992,9 +777,19 @@ class MainWindow(QMainWindow):
 
 
     def start_all_workers(self):
-        self.log("Batch start...")
-        for i in range(self.profile_count):
-            self.start_single_worker(i + 1)
+        selected = [
+            i + 1 for i in range(self.profile_count)
+            if self.table.item(i, 0) and self.table.item(i, 0).checkState() == Qt.Checked
+        ]
+        if not selected:
+            # No blocking dialog here: this also runs unattended from the schedule timer,
+            # where a modal popup would stall the app waiting for a click that never comes.
+            self.log("No profile selected. Tick the checkbox next to a profile before running.")
+            return
+
+        self.log(f"Batch start ({len(selected)} selected profile(s))...")
+        for profile_id in selected:
+            self.start_single_worker(profile_id)
 
     def stop_all_workers(self):
         self.log("Batch stop...")
@@ -1006,47 +801,54 @@ class MainWindow(QMainWindow):
         # But if we clear self.workers, we might lose track.
         # Better to iterate existing workers and stop them.
 
+    def _resolve_api_profile_id(self, pid_str):
+        """API mode: map the table row id to the real OmniLogin profile id."""
+        api_mode = bool(getattr(self, 'api_base_url', ''))
+        if api_mode and hasattr(self, 'api_profile_ids') and pid_str in self.api_profile_ids:
+            return self.api_profile_ids[pid_str]
+        return pid_str
+
     def start_single_worker(self, profile_id):
         pid_str = str(profile_id)
         if pid_str in self.workers and self.workers[pid_str].isRunning():
             self.log(f"Profile {pid_str} is already running.")
             return
+        if pid_str in self.clear_workers and self.clear_workers[pid_str].isRunning():
+            self.log(f"Profile {pid_str} is being cleared. Please wait for it to finish.")
+            return
 
         proxy = self.profile_proxies.get(pid_str, "").strip()
         cookie = self.profile_cookies.get(pid_str, "").strip()
-        
+
         # Get Window Settings
         width = self.width_spin.value()
         height = self.height_spin.value()
         scale = self.scale_spin.value()
-        
-        # In API mode, use real API profile ID; in legacy mode, use row ID
-        api_mode = bool(getattr(self, 'api_base_url', ''))
-        if api_mode and hasattr(self, 'api_profile_ids') and pid_str in self.api_profile_ids:
-            worker_profile_id = self.api_profile_ids[pid_str]
+
+        worker_profile_id = self._resolve_api_profile_id(pid_str)
+        if worker_profile_id != pid_str:
             self.log(f"API mode: row {pid_str} → API profile id={worker_profile_id}")
-        else:
-            worker_profile_id = pid_str
-        
+
         # Start Click Ads Worker
         data_list = self.click_ads_input.toPlainText()
         device_type = self.device_type_combo.currentText()
-        scroll_duration = self.scroll_duration_spin.value()
+        scroll_duration_min = self.scroll_duration_min_spin.value()
+        scroll_duration_max = self.scroll_duration_max_spin.value()
         restart_mode = self.restart_mode_combo.currentText()
         restart_interval_minutes = self.restart_interval_spin.value()
-        
+
         max_retry_on_error = 3
         is_mobile = (device_type == "Mobile")
         profile_name = self.profile_names.get(pid_str, f"Profile {pid_str}")
-        
+
         worker = ClickAdsWorker(
             profile_id=worker_profile_id,
             data_list=data_list,
             device_type=device_type,
-            scroll_duration=scroll_duration,
+            scroll_duration_min=scroll_duration_min,
+            scroll_duration_max=scroll_duration_max,
             window_args={'width': width, 'height': height, 'scale': scale, 'total': self.profile_count, 'is_mobile': is_mobile},
             profile_name=profile_name,
-            capsolver_api_key=self.capsolver_api_key,
             max_retry_on_error=max_retry_on_error,
             restart_mode=restart_mode,
             restart_interval_minutes=restart_interval_minutes,
@@ -1060,10 +862,7 @@ class MainWindow(QMainWindow):
         
         if hasattr(worker, 'click_tracked'):
             worker.click_tracked.connect(self.track_click)
-        
-        if hasattr(worker, 'proxy_updated'):
-            worker.proxy_updated.connect(self.update_profile_proxy)
-        
+
         if hasattr(worker, 'restart_needed'):
             worker.restart_needed.connect(lambda pid: self.handle_worker_restart(pid))
         
@@ -1081,8 +880,62 @@ class MainWindow(QMainWindow):
         else:
             self.log(f"Profile {profile_id} is not running.")
 
+    def clear_profile_chrome(self, profile_id):
+        """Xóa cookie/cache/localStorage Chrome của 1 profile (profile phải đang dừng)."""
+        pid_str = str(profile_id)
+        if pid_str in self.workers and self.workers[pid_str].isRunning():
+            self.log(f"Profile {pid_str} is running. Stop it before clearing Chrome data.")
+            return
+        if pid_str in self.clear_workers and self.clear_workers[pid_str].isRunning():
+            self.log(f"Profile {pid_str} is already being cleared.")
+            return
+
+        api_base_url = getattr(self, 'api_base_url', '')
+        if not api_base_url:
+            self.log("Set the Browser API URL in Settings first.")
+            return
+
+        worker_profile_id = self._resolve_api_profile_id(pid_str)
+        profile_name = self.profile_names.get(pid_str, f"Profile {pid_str}")
+        row = int(profile_id) - 1
+
+        clear_worker = ClearChromeWorker(worker_profile_id, api_base_url, profile_name=profile_name)
+        clear_worker.log_signal.connect(self.log)
+        clear_worker.finished_signal.connect(
+            lambda pid, success, r=row: self._on_clear_chrome_finished(pid_str, r, success)
+        )
+
+        status_item = self.table.item(row, 2)
+        if status_item:
+            status_item.setText("Clearing...")
+            status_item.setForeground(Qt.blue)
+
+        self.clear_workers[pid_str] = clear_worker
+        clear_worker.start()
+
+    def _on_clear_chrome_finished(self, pid_str, row, success):
+        self.clear_workers.pop(pid_str, None)
+        status_item = self.table.item(row, 2)
+        if status_item:
+            status_item.setText("Idle" if success else "Error")
+            status_item.setForeground(Qt.gray if success else Qt.red)
+        self.log(f"Clear Chrome {'done' if success else 'failed'} for Profile {pid_str}.")
+
+    def clear_selected_profiles(self):
+        selected = [
+            i + 1 for i in range(self.profile_count)
+            if self.table.item(i, 0) and self.table.item(i, 0).checkState() == Qt.Checked
+        ]
+        if not selected:
+            self.log("No profile selected. Tick the checkbox next to a profile before clearing.")
+            return
+
+        self.log(f"Clearing Chrome data for {len(selected)} selected profile(s)...")
+        for profile_id in selected:
+            self.clear_profile_chrome(profile_id)
+
     def update_status(self, row, status):
-        item = self.table.item(row, 1)
+        item = self.table.item(row, 2)
         if item:
             item.setText(status)
             if status in ["Starting", "Initializing..."]:
@@ -1094,8 +947,8 @@ class MainWindow(QMainWindow):
             else:
                 item.setForeground(Qt.darkGreen)
             
-        # Update Toggle Button (Column 5 - first button in controls widget)
-        controls_widget = self.table.cellWidget(row, 5)
+        # Update Toggle Button (Column 4 - first button in controls widget)
+        controls_widget = self.table.cellWidget(row, 4)
         if controls_widget:
             # Find the first button (Start/Stop button)
             layout = controls_widget.layout()
@@ -1110,32 +963,16 @@ class MainWindow(QMainWindow):
                         btn.setStyleSheet("background-color: #f44336; color: white; font-weight: bold; padding: 5px;")
 
     def update_action(self, row, action):
-        item = self.table.item(row, 2)
+        item = self.table.item(row, 3)
         if item:
             item.setText(action)
 
     def on_worker_finished(self, row):
         self.update_status(row, "Stopped")
-    
-    def update_profile_proxy(self, profile_id, new_proxy):
-        """Update proxy in table and save to data"""
-        try:
-            pid_str = str(profile_id)
-            self.profile_proxies[pid_str] = new_proxy
-            self.save_data()
-            
-            # Update table UI
-            row_idx = int(profile_id) - 1
-            if row_idx >= 0:
-                item = self.table.item(row_idx, 3)
-                if item:
-                    item.setText(new_proxy)
-        except Exception as e:
-            print(f"Error updating profile proxy UI: {e}")
-    
+
     def handle_worker_restart(self, profile_id):
         """Handle auto restart when worker requests it"""
-        self.log(f"🔄 Auto restart requested for Profile {profile_id}. Restarting...")
+        self.log(f"Auto restart requested for Profile {profile_id}. Restarting...")
         # Wait a bit before restarting
         time.sleep(2)
         # Start worker again (will auto get new IP)
@@ -1228,9 +1065,10 @@ class MainWindow(QMainWindow):
         texts = {
             "English": {
                 # Buttons
-                "start_all": "Start All",
+                "start_all": "Run Selected",
                 "stop_all": "Stop All",
-                "add_profile": "+ Add Profile",
+                "select_all": "Select All",
+                "clear_selected": "Clear Selected",
                 "delete_profile": "Delete",
                 "save_settings": "Save All Settings",
                 "save_lang": "Save & Apply Language",
@@ -1239,11 +1077,10 @@ class MainWindow(QMainWindow):
                 "settings": "Settings",
                 "history_tab": "History",
                 # Table Headers
+                "col_select": "",
                 "col_name": "Profile Name",
                 "col_status": "Status",
                 "col_action": "Last Action",
-                "col_proxy": "Proxy (IP:Port)",
-                "col_cookie": "Cookie (Netscape/JSON)",
                 "col_controls": "Controls",
                 # Settings - Window
                 "win_group": "Browser Window",
@@ -1259,17 +1096,15 @@ class MainWindow(QMainWindow):
                 "schedule_enable": "Enable Scheduled Start",
                 "schedule_time_label": "Start Time:",
                 "schedule_daily": "Repeat Daily",
-                # Settings - CapSolver
-                "capsolver_group": "CapSolver API (reCAPTCHA Bypass)",
-                "capsolver_label": "API Key:",
                 # Help Tab
                 "help_tab": "Help",
             },
             "Vietnamese": {
                 # Buttons
-                "start_all": "Chạy Tất Cả",
+                "start_all": "Chạy Đã Chọn",
                 "stop_all": "Dừng Tất Cả",
-               "add_profile": "+ Thêm Profile",
+                "select_all": "Chọn Tất Cả",
+                "clear_selected": "Xóa Chrome Đã Chọn",
                 "delete_profile": "Xóa",
                 "save_settings": "Lưu Toàn Bộ",
                 "save_lang": "Lưu & Áp Dụng",
@@ -1278,11 +1113,10 @@ class MainWindow(QMainWindow):
                 "settings": "Cài Đặt",
                 "history_tab": "Lịch Sử",
                 # Table Headers
+                "col_select": "",
                 "col_name": "Tên Profile",
                 "col_status": "Trạng Thái",
                 "col_action": "Hoạt Động",
-                "col_proxy": "Proxy (IP:Port)",
-                "col_cookie": "Cookie (Netscape/JSON)",
                 "col_controls": "Điều Khiển",
                 # Settings - Window
                 "win_group": "Cửa Sổ Trình Duyệt",
@@ -1298,9 +1132,6 @@ class MainWindow(QMainWindow):
                 "schedule_enable": "Bật Hẹn Giờ Chạy",
                 "schedule_time_label": "Giờ Bắt Đầu:",
                 "schedule_daily": "Lặp Lại Hàng Ngày",
-                # Settings - CapSolver
-                "capsolver_group": "CapSolver API (Vượt reCAPTCHA)",
-                "capsolver_label": "API Key:",
                 # Help Tab
                 "help_tab": "Hướng Dẫn",
             }
@@ -1311,7 +1142,8 @@ class MainWindow(QMainWindow):
         # Buttons
         self.start_all_btn.setText(t["start_all"])
         self.stop_all_btn.setText(t["stop_all"])
-        self.load_profiles_btn.setText(t.get("add_profile", "🔄 Load Profiles from API"))
+        self.select_all_btn.setText(t["select_all"])
+        self.clear_selected_btn.setText(t["clear_selected"])
 
         self.save_settings_btn.setText(t["save_settings"])
         self.save_lang_btn.setText(t["save_lang"])
@@ -1325,8 +1157,8 @@ class MainWindow(QMainWindow):
         
         # Table Headers
         self.table.setHorizontalHeaderLabels([
-            t["col_name"], t["col_status"], t["col_action"],
-            t["col_proxy"], t["col_cookie"], t["col_controls"]
+            t["col_select"], t["col_name"], t["col_status"],
+            t["col_action"], t["col_controls"]
         ])
         
         # Settings
@@ -1353,16 +1185,17 @@ class MainWindow(QMainWindow):
         
         help_content = {
             "English": """
-<h2>📖 User Guide - Click Ads Tool</h2>
+<h2>User Guide - Click Ads Tool</h2>
 
 <h3>1. Dashboard Tab</h3>
 <p><b>Profile Management:</b></p>
 <ul>
-    <li><b>Add Profile:</b> Click "+ Add Profile" button to create a new profile</li>
-    <li><b>Edit Profile:</b> Click on Profile Name, Proxy, or Cookie fields to edit directly in the table</li>
+    <li><b>Load Profiles:</b> Click "Load Profiles from API" to import profiles from OmniLogin</li>
+    <li><b>Select Profiles:</b> Tick the checkbox on each row (or "Select All") to choose which profiles to run</li>
+    <li><b>Edit Profile:</b> Click on the Profile Name field to rename it directly in the table</li>
     <li><b>Delete Profile:</b> Click "Delete" button in the Controls column</li>
-    <li><b>Start/Stop:</b> Use "Start" or "Stop" button for individual profiles, or "Start All"/"Stop All" for all profiles</li>
-    <li><b>Proxy Config:</b> Click "Proxy Config" button to configure TMProxy service for each profile</li>
+    <li><b>Start/Stop:</b> Use "Start" or "Stop" button for individual profiles, or tick checkboxes and click "Run Selected" to run several at once ("Stop All" stops everything running)</li>
+    <li><b>Clear Chrome:</b> Click "Clear" on a row (or "Clear Selected") to wipe that profile's cookies/cache/localStorage - profile must be stopped first</li>
 </ul>
 
 <p><b>Profile Configuration:</b></p>
@@ -1402,12 +1235,6 @@ class MainWindow(QMainWindow):
     <li>Enable "Repeat Daily" for daily automation</li>
 </ul>
 
-<p><b>CapSolver API:</b></p>
-<ul>
-    <li>Enter your CapSolver API key to bypass Google reCAPTCHA</li>
-    <li>Get API key from <a href="https://capsolver.com">capsolver.com</a></li>
-</ul>
-
 <p><b>Language Settings:</b></p>
 <ul>
     <li>Choose interface language (English/Vietnamese)</li>
@@ -1426,8 +1253,7 @@ class MainWindow(QMainWindow):
 <ol>
     <li><b>Configure Profiles:</b>
         <ul>
-            <li>Add profiles with names</li>
-            <li>Set proxy manually or configure TMProxy service for auto-fetch</li>
+            <li>Load profiles from OmniLogin (proxy is configured there, per profile)</li>
             <li>Add cookies if needed (optional)</li>
         </ul>
     </li>
@@ -1440,47 +1266,27 @@ class MainWindow(QMainWindow):
     <li><b>Configure Settings:</b>
         <ul>
             <li>Set browser window size and scale</li>
-            <li>Configure CapSolver API key for CAPTCHA bypass</li>
             <li>Set up schedule if needed</li>
         </ul>
     </li>
     <li><b>Start Profiles:</b>
         <ul>
-            <li>Click "Start" on individual profiles or "Start All"</li>
+            <li>Click "Start" on individual profiles, or tick checkboxes and click "Run Selected"</li>
             <li>Bot will automatically:
                 <ul>
                     <li>Open Chrome browser with configured proxy</li>
                     <li>Search Google for keywords</li>
                     <li>Find and click ads matching target domains</li>
                     <li>Browse the website (scroll and random clicks)</li>
-                    <li>Handle CAPTCHA if detected (with CapSolver)</li>
                 </ul>
             </li>
         </ul>
     </li>
 </ol>
 
-<h3>6. Proxy Service Configuration</h3>
-<p><b>Per-Profile Proxy Service:</b></p>
+<h3>Important Notes</h3>
 <ul>
-    <li>Click "Proxy Config" button on each profile</li>
-    <li>Enter TMProxy API key for that profile</li>
-    <li>Select Location and ISP (or leave as Random)</li>
-    <li>Enable auto-rotate IP with interval (minutes)</li>
-    <li>Each profile can have different API key and settings</li>
-</ul>
-
-<p><b>Auto Proxy Management:</b></p>
-<ul>
-    <li>If proxy fails or expires, system will automatically fetch new proxy from service</li>
-    <li>If no proxy service configured, invalid proxy will be removed and profile runs without proxy</li>
-    <li>Auto-rotate IP feature changes proxy at configured intervals</li>
-</ul>
-
-<h3>⚠️ Important Notes</h3>
-<ul>
-    <li>Proxy is optional - profiles can run without proxy</li>
-    <li>Use valid proxy service API keys for auto-fetch feature</li>
+    <li>Proxy is managed in OmniLogin directly, per profile - not in this app</li>
     <li>Don't run too many profiles simultaneously to avoid detection</li>
     <li>Monitor the log area for status updates</li>
     <li>Stop profiles before closing the application</li>
@@ -1490,16 +1296,17 @@ class MainWindow(QMainWindow):
 <p><b>Created by: @huyit32</b></p>
             """,
             "Vietnamese": """
-<h2>📖 Hướng Dẫn Sử Dụng - Click Ads Tool</h2>
+<h2>Hướng Dẫn Sử Dụng - Click Ads Tool</h2>
 
 <h3>1. Tab Bảng Điều Khiển</h3>
 <p><b>Quản Lý Profile:</b></p>
 <ul>
-    <li><b>Thêm Profile:</b> Nhấn nút "+ Thêm Profile" để tạo profile mới</li>
-    <li><b>Sửa Profile:</b> Nhấn vào các ô Tên Profile, Proxy, hoặc Cookie để chỉnh sửa trực tiếp</li>
+    <li><b>Tải Profile:</b> Nhấn "Load Profiles from API" để nạp profile từ OmniLogin</li>
+    <li><b>Chọn Profile:</b> Tích vào ô chọn ở mỗi dòng (hoặc "Chọn Tất Cả") để chọn profile muốn chạy</li>
+    <li><b>Sửa Profile:</b> Nhấn vào ô Tên Profile để đổi tên trực tiếp trong bảng</li>
     <li><b>Xóa Profile:</b> Nhấn nút "Xóa" trong cột Điều Khiển</li>
-    <li><b>Chạy/Dừng:</b> Dùng nút "Start"/"Stop" cho từng profile, hoặc "Chạy Tất Cả"/"Dừng Tất Cả" cho tất cả</li>
-    <li><b>Cấu Hình Proxy:</b> Nhấn nút "Proxy Config" để cấu hình TMProxy service cho từng profile</li>
+    <li><b>Chạy/Dừng:</b> Dùng nút "Start"/"Stop" cho từng profile, hoặc tích chọn rồi nhấn "Chạy Đã Chọn" để chạy nhiều profile cùng lúc ("Dừng Tất Cả" sẽ dừng mọi profile đang chạy)</li>
+    <li><b>Xóa Chrome:</b> Nhấn nút "Clear" trên từng dòng (hoặc "Xóa Chrome Đã Chọn") để xóa cookie/cache/localStorage của profile đó - profile phải đang dừng trước</li>
 </ul>
 
 <p><b>Cấu Hình Profile:</b></p>
@@ -1539,12 +1346,6 @@ class MainWindow(QMainWindow):
     <li>Bật "Lặp Lại Hàng Ngày" để tự động hóa hàng ngày</li>
 </ul>
 
-<p><b>CapSolver API:</b></p>
-<ul>
-    <li>Nhập API key CapSolver để vượt Google reCAPTCHA</li>
-    <li>Lấy API key từ <a href="https://capsolver.com">capsolver.com</a></li>
-</ul>
-
 <p><b>Cài Đặt Ngôn Ngữ:</b></p>
 <ul>
     <li>Chọn ngôn ngữ giao diện (Tiếng Anh/Tiếng Việt)</li>
@@ -1563,8 +1364,7 @@ class MainWindow(QMainWindow):
 <ol>
     <li><b>Cấu Hình Profiles:</b>
         <ul>
-            <li>Thêm profiles với tên</li>
-            <li>Đặt proxy thủ công hoặc cấu hình TMProxy service để tự động lấy</li>
+            <li>Nạp profiles từ OmniLogin (proxy được cấu hình sẵn bên đó, theo từng profile)</li>
             <li>Thêm cookies nếu cần (tùy chọn)</li>
         </ul>
     </li>
@@ -1577,47 +1377,27 @@ class MainWindow(QMainWindow):
     <li><b>Cấu Hình Settings:</b>
         <ul>
             <li>Đặt kích thước và tỷ lệ cửa sổ trình duyệt</li>
-            <li>Cấu hình CapSolver API key để vượt CAPTCHA</li>
             <li>Thiết lập hẹn giờ nếu cần</li>
         </ul>
     </li>
     <li><b>Chạy Profiles:</b>
         <ul>
-            <li>Nhấn "Start" trên từng profile hoặc "Chạy Tất Cả"</li>
+            <li>Nhấn "Start" trên từng profile, hoặc tích chọn rồi nhấn "Chạy Đã Chọn"</li>
             <li>Bot sẽ tự động:
                 <ul>
                     <li>Mở Chrome với proxy đã cấu hình</li>
                     <li>Tìm kiếm Google với từ khóa</li>
                     <li>Tìm và click quảng cáo khớp với domain đích</li>
                     <li>Duyệt website (scroll và click ngẫu nhiên)</li>
-                    <li>Xử lý CAPTCHA nếu phát hiện (với CapSolver)</li>
                 </ul>
             </li>
         </ul>
     </li>
 </ol>
 
-<h3>6. Cấu Hình Dịch Vụ Proxy</h3>
-<p><b>Proxy Service Theo Profile:</b></p>
+<h3>Lưu Ý Quan Trọng</h3>
 <ul>
-    <li>Nhấn nút "Proxy Config" trên mỗi profile</li>
-    <li>Nhập TMProxy API key cho profile đó</li>
-    <li>Chọn Location và ISP (hoặc để Random)</li>
-    <li>Bật tự động đổi IP với khoảng thời gian (phút)</li>
-    <li>Mỗi profile có thể có API key và cài đặt khác nhau</li>
-</ul>
-
-<p><b>Quản Lý Proxy Tự Động:</b></p>
-<ul>
-    <li>Nếu proxy lỗi hoặc hết hạn, hệ thống sẽ tự động lấy proxy mới từ dịch vụ</li>
-    <li>Nếu không có cấu hình proxy service, proxy không hợp lệ sẽ bị xóa và profile chạy không proxy</li>
-    <li>Tính năng tự động đổi IP sẽ đổi proxy theo khoảng thời gian đã cấu hình</li>
-</ul>
-
-<h3>⚠️ Lưu Ý Quan Trọng</h3>
-<ul>
-    <li>Proxy là tùy chọn - profiles có thể chạy không cần proxy</li>
-    <li>Sử dụng API key hợp lệ của dịch vụ proxy để dùng tính năng tự động lấy proxy</li>
+    <li>Proxy được quản lý trực tiếp trong OmniLogin, theo từng profile - không phải trong app này</li>
     <li>Không chạy quá nhiều profiles cùng lúc để tránh bị phát hiện</li>
     <li>Theo dõi vùng log để cập nhật trạng thái</li>
     <li>Dừng profiles trước khi đóng ứng dụng</li>

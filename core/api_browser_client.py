@@ -1,11 +1,9 @@
 """
 api_browser_client.py
-Wrapper cho local Browser API (GoLogin / AdsPower / v.v.)
-Base URL mặc định: http://localhost:35353
+Wrapper cho OmniLogin local HTTP API (http://localhost:35353).
 """
 
 import requests
-import json
 
 
 class ApiBrowserClient:
@@ -67,7 +65,7 @@ class ApiBrowserClient:
         return data
 
     # ------------------------------------------------------------------
-    # GET /close/<profile_id>
+    # GET /stop/{profile_id}
     # ------------------------------------------------------------------
     def close_browser(self, profile_id) -> bool:
         """
@@ -75,13 +73,35 @@ class ApiBrowserClient:
         Trả về True nếu thành công.
         """
         try:
-            resp = self.session.get(f"{self.base_url}/close/{profile_id}", timeout=15)
+            resp = self.session.get(f"{self.base_url}/stop/{profile_id}", timeout=15)
             resp.raise_for_status()
             data = resp.json()
             return bool(data.get("closed", False))
         except Exception as e:
             print(f"[ApiBrowserClient] close_browser({profile_id}) error: {e}")
             return False
+
+    # ------------------------------------------------------------------
+    # POST /profiles
+    # ------------------------------------------------------------------
+    def create_profile(self, name: str, proxy: dict = None, dest_url=None) -> dict:
+        """
+        Tạo profile mới trong OmniLogin.
+        Trả về dict Profile (đã tạo) hoặc {} nếu thất bại.
+        """
+        try:
+            body = {"name": name}
+            if proxy and proxy.get("host"):
+                body["embedded_proxy"] = proxy
+            if dest_url:
+                body["dest_url"] = dest_url if isinstance(dest_url, list) else [dest_url]
+
+            resp = self.session.post(f"{self.base_url}/profiles", json=body, timeout=20)
+            resp.raise_for_status()
+            return resp.json()
+        except Exception as e:
+            print(f"[ApiBrowserClient] create_profile error: {e}")
+            return {}
 
     # ------------------------------------------------------------------
     # Helper: test kết nối đến API
